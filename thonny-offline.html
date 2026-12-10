@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Python Tkinter Studio</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #18181b; color: #e4e4e7;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  #app {
+    display: flex; flex-direction: column; height: 100%; width: 100%;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  header {
+    background: #27272a; padding: 8px 10px;
+    display: flex; gap: 6px; align-items: center;
+    border-bottom: 1px solid #3f3f46; flex-shrink: 0;
+  }
+  button {
+    border: none; border-radius: 7px; padding: 8px 12px;
+    font-size: 14px; font-weight: 600; color: #fff; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  button:active { opacity: 0.8; }
+  .btn-run { background: #16a34a; }
+  .btn-run:disabled { background: #52525b; color: #a1a1aa; }
+  .btn-stop { background: #dc2626; }
+  .btn-photo { background: #2563eb; }
+  .btn-clear { background: #3f3f46; color: #e4e4e7; }
+  .btn-view { background: #52525b; margin-left: auto; }
+
+  .tabs {
+    display: flex; background: #202023; border-bottom: 1px solid #3f3f46; flex-shrink: 0;
+  }
+  .tab {
+    flex: 1; text-align: center; padding: 8px; font-size: 13px; font-weight: 600;
+    color: #a1a1aa; border-bottom: 2px solid transparent; cursor: pointer;
+  }
+  .tab.active { color: #fff; border-bottom-color: #22c55e; background: #27272a; }
+
+  .toolbar {
+    display: flex; gap: 5px; padding: 6px 8px; background: #202023;
+    border-bottom: 1px solid #3f3f46; overflow-x: auto; flex-shrink: 0;
+  }
+  .key {
+    background: #3f3f46; color: #f4f4f5; padding: 5px 11px;
+    border-radius: 5px; font-family: monospace; font-size: 14px; font-weight: bold;
+  }
+  #assets-bar {
+    display: none; gap: 6px; padding: 5px 8px; background: #1e293b;
+    border-bottom: 1px solid #334155; overflow-x: auto; flex-shrink: 0; align-items: center;
+  }
+  .asset-chip {
+    background: #334155; color: #93c5fd; padding: 3px 8px; border-radius: 4px;
+    font-family: monospace; font-size: 12px; white-space: nowrap; cursor: pointer;
+  }
+
+  .workspace {
+    flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative;
+  }
+  #editor-pane {
+    flex: 1; display: flex; flex-direction: column; overflow: hidden;
+  }
+  textarea {
+    flex: 1; width: 100%; background: #18181b; color: #f4f4f5;
+    border: none; outline: none; resize: none; padding: 12px;
+    font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+    font-size: 15px; line-height: 1.45; tab-size: 4;
+  }
+  #canvas-pane {
+    flex: 1; display: none; background: #111113;
+    align-items: center; justify-content: center; overflow: auto; padding: 8px;
+  }
+  canvas {
+    background: #ffffff; max-width: 100%; max-height: 100%;
+    object-fit: contain; box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+  }
+  #console {
+    height: 75px; background: #09090b; border-top: 1px solid #3f3f46;
+    padding: 6px 10px; font-family: monospace; font-size: 12px;
+    color: #a1a1aa; overflow-y: auto; flex-shrink: 0; white-space: pre-wrap;
+  }
+  .err { color: #f87171; }
+  .ok { color: #4ade80; }
+
+  @media (orientation: landscape) {
+    header { padding: 5px 10px; }
+    button { padding: 5px 10px; font-size: 13px; }
+    .tab { padding: 5px; font-size: 12px; }
+    .toolbar { padding: 4px 8px; }
+    .workspace.split { flex-direction: row; }
+    .workspace.split #editor-pane { display: flex; width: 50%; border-right: 1px solid #3f3f46; }
+    .workspace.split #canvas-pane { display: flex; width: 50%; }
+    .workspace.code-only #editor-pane { display: flex; width: 100%; }
+    .workspace.code-only #canvas-pane { display: none; }
+    .workspace.screen-only #editor-pane { display: none; }
+    .workspace.screen-only #canvas-pane { display: flex; width: 100%; }
+    #console { height: 48px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <button id="btn-run" class="btn-run" disabled onclick="runCode()">Загрузка...</button>
+    <button class="btn-stop" onclick="stopCode()">■ Стоп</button>
+    <button class="btn-photo" onclick="document.getElementById('file-input').click()">+ Фото</button>
+    <button class="btn-clear" onclick="clearCode()">Очистить</button>
+    <button id="btn-view" class="btn-view" onclick="toggleView()">Экран</button>
+    <input type="file" id="file-input" accept="image/*" style="display:none" onchange="handleImageUpload(event)">
+  </header>
+
+  <div class="tabs">
+    <div id="tab-0" class="tab active" onclick="switchTab(0)">Проект 1</div>
+    <div id="tab-1" class="tab" onclick="switchTab(1)">Проект 2</div>
+  </div>
+
+  <div class="toolbar">
+    <button class="key" onclick="ins('    ')">Tab</button>
+    <button class="key" onclick="ins(':')">:</button>
+    <button class="key" onclick="ins('()')">()</button>
+    <button class="key" onclick="ins('[]')">[]</button>
+    <button class="key" onclick="ins('""')">""</button>
+    <button class="key" onclick="ins('=')">=</button>
+    <button class="key" onclick="ins('# ')">#</button>
+  </div>
+
+  <div id="assets-bar"></div>
+
+  <div id="workspace" class="workspace split">
+    <div id="editor-pane">
+      <textarea id="code" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+    </div>
+    <div id="canvas-pane">
+      <canvas id="tk-canvas" width="400" height="400"></canvas>
+    </div>
+  </div>
+
+  <div id="console">Подготовка автономного движка Python...</div>
+</div>
+
+<script>
+const DEFAULT_CODES = [
+`import tkinter as tk
+
+root = tk.Tk()
+root.geometry("+240+120")
+
+canvas = tk.Canvas(root, width=750, height=750, bg="white")
+canvas.pack()
+
+dverclose = canvas.create_rectangle(50, 20, 100, 100, fill="brown")
+rucka = canvas.create_oval(55, 60, 60, 65, fill="black")
+
+predmet = canvas.create_rectangle(500, 70, 530, 100, fill="red", tags="al")
+glaz1 = canvas.create_rectangle(505, 80, 508, 85, fill="black", tags=("al", "glaza"))
+rotbok = canvas.create_line(500, 95, 510, 95, width=3, fill="black", tags="al")
+
+glaz2 = canvas.create_rectangle(522, 80, 525, 85, fill="black", tags=("al", "glaza"), state="hidden")
+rot_pryamoy = canvas.create_line(508, 95, 522, 95, width=3, fill="black", tags="al", state="hidden")
+
+canvas.move("all", 0, 150)
+
+def vhod():
+    dveropen = canvas.create_rectangle(50, 170, 100, 250, fill="black")
+    canvas.tag_raise("al")
+
+def newvr():
+    mir_1 = canvas.create_rectangle(0, 0, 750, 750, fill="gray")
+    dverwhite = canvas.create_rectangle(50, 170, 100, 250, fill="white")
+    canvas.itemconfig("glaza", state="normal")
+    canvas.itemconfig(rot_pryamoy, state="normal")
+    canvas.tag_raise("al")
+
+def shag_left():
+    if canvas.coords(predmet)[0] > 55:
+        canvas.move("al", -10, 0)
+        root.after(200, shag_left)
+    else:
+        canvas.itemconfig(glaz1, state="hidden")
+        canvas.itemconfig(rotbok, state="hidden")
+        root.after(1000, vhod)
+        root.after(2000, newvr)
+
+root.after(1000, shag_left)
+root.mainloop()`,
+`import math
+import tkinter as tk
+
+root = tk.Tk()
+canvas = tk.Canvas(root, width=400, height=400, bg="black")
+canvas.pack()
+
+cx, cy = 200, 200
+R = 100
+angle = 0
+
+canvas.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill="white")
+ball = canvas.create_oval(0, 0, 0, 0, fill="cyan")
+
+def orbit():
+    global angle
+    x = cx + R * math.cos(angle)
+    y = cy + R * math.sin(angle)
+    canvas.coords(ball, x - 15, y - 15, x + 15, y + 15)
+    angle += 0.05
+    root.after(20, orbit)
+
+orbit()
+root.mainloop()`
+];
+
+let activeTab = 0;
+let saveTimer = null;
+let pyodide = null;
+let timers = [];
+let isRunning = false;
+let portraitScreen = false;
+let landscapeMode = 0; // 0: split, 1: code-only, 2: screen-only
+const loadedImages = {};
+
+const codeEl = document.getElementById("code");
+const consoleEl = document.getElementById("console");
+const runBtn = document.getElementById("btn-run");
+const viewBtn = document.getElementById("btn-view");
+const wsEl = document.getElementById("workspace");
+const editorPane = document.getElementById("editor-pane");
+const canvasPane = document.getElementById("canvas-pane");
+
+function log(msg, cls = "") {
+  const span = document.createElement("div");
+  if (cls) span.className = cls;
+  span.textContent = msg;
+  consoleEl.appendChild(span);
+  consoleEl.scrollTop = consoleEl.scrollHeight;
+}
+
+function clearLog() {
+  consoleEl.innerHTML = "";
+}
+
+function loadSavedCode(idx) {
+  return localStorage.getItem("thonny_tab_" + idx) || DEFAULT_CODES[idx];
+}
+
+codeEl.value = loadSavedCode(0);
+
+codeEl.addEventListener("input", () => {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    localStorage.setItem("thonny_tab_" + activeTab, codeEl.value);
+  }, 500);
+});
+
+function switchTab(idx) {
+  if (activeTab === idx) return;
+  stopCode();
+  localStorage.setItem("thonny_tab_" + activeTab, codeEl.value);
+  document.getElementById("tab-" + activeTab).classList.remove("active");
+  activeTab = idx;
+  document.getElementById("tab-" + activeTab).classList.add("active");
+  codeEl.value = loadSavedCode(activeTab);
+}
+
+function clearCode() {
+  stopCode();
+  codeEl.value = "";
+  localStorage.setItem("thonny_tab_" + activeTab, "");
+}
+
+function ins(txt) {
+  const s = codeEl.selectionStart;
+  const e = codeEl.selectionEnd;
+  codeEl.value = codeEl.value.substring(0, s) + txt + codeEl.value.substring(e);
+  const pos = (txt === "()" || txt === "[]" || txt === '""') ? s + 1 : s + txt.length;
+  codeEl.selectionStart = codeEl.selectionEnd = pos;
+  codeEl.focus();
+  localStorage.setItem("thonny_tab_" + activeTab, codeEl.value);
+}
+
+function isLandscape() {
+  return window.innerWidth > window.innerHeight;
+}
+
+function updateLayout() {
+  if (isLandscape()) {
+    editorPane.style.display = "";
+    canvasPane.style.display = "";
+    wsEl.className = "workspace " + (landscapeMode === 0 ? "split" : landscapeMode === 1 ? "code-only" : "screen-only");
+    viewBtn.textContent = landscapeMode === 0 ? "Вид: Оба" : landscapeMode === 1 ? "Вид: Код" : "Вид: Экран";
+  } else {
+    wsEl.className = "workspace";
+    editorPane.style.display = portraitScreen ? "none" : "flex";
+    canvasPane.style.display = portraitScreen ? "flex" : "none";
+    viewBtn.textContent = portraitScreen ? "Код" : "Экран";
+  }
+}
+
+function toggleView() {
+  if (isLandscape()) {
+    landscapeMode = (landscapeMode + 1) % 3;
+  } else {
+    portraitScreen = !portraitScreen;
+  }
+  updateLayout();
+}
+
+window.addEventListener("resize", updateLayout);
+updateLayout();
+
+// IndexedDB for offline images
+function openDB() {
+  return new Promise((res, rej) => {
+    const req = indexedDB.open("ThonnyAssetsDB", 1);
+    req.onupgradeneeded = e => e.target.result.createObjectStore("images");
+    req.onsuccess = e => res(e.target.result);
+    req.onerror = e => rej(e);
+  });
+}
+
+async function saveAssetToDB(name, dataUrl) {
+  const db = await openDB();
+  return new Promise(res => {
+    const tx = db.transaction("images", "readwrite");
+    tx.objectStore("images").put(dataUrl, name);
+    tx.oncomplete = () => res();
+  });
+}
+
+async function loadAssetsFromDB() {
+  try {
+    const db = await openDB();
+    const tx = db.transaction("images", "readonly");
+    const store = tx.objectStore("images");
+    const keysReq = store.getAllKeys();
+    keysReq.onsuccess = () => {
+      keysReq.result.forEach(k => {
+        const g = store.get(k);
+        g.onsuccess = () => registerImage(k, g.result);
+      });
+    };
+  } catch (e) {}
+}
+
+function registerImage(name, dataUrl) {
+  const img = new Image();
+  img.src = dataUrl;
+  loadedImages[name] = img;
+  renderAssetsBar();
+}
+
+function renderAssetsBar() {
+  const bar = document.getElementById("assets-bar");
+  const names = Object.keys(loadedImages);
+  if (!names.length) { bar.style.display = "none"; return; }
+  bar.style.display = "flex";
+  bar.innerHTML = "<span style='font-size:11px;color:#94a3b8'>Фото:</span>";
+  names.forEach(n => {
+    const chip = document.createElement("span");
+    chip.className = "asset-chip";
+    chip.textContent = n;
+    chip.onclick = () => ins(`img = tk.PhotoImage(file="${n}")\ncanvas.create_image(150, 150, image=img)\n`);
+    bar.appendChild(chip);
+  });
+}
+
+function handleImageUpload(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  let name = prompt("Имя файла для кода (например, hero.png):", file.name.replace(/[^a-zA-Z0-9._-]/g, "_"));
+  if (!name) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    await saveAssetToDB(name, reader.result);
+    registerImage(name, reader.result);
+    log("Картинка сохранена офлайн: " + name, "ok");
+  };
+  reader.readAsDataURL(file);
+  ev.target.value = "";
+}
+
+loadAssetsFromDB();
+
+// Offline-first multi-mirror Pyodide loader with Cache API
+const PYODIDE_MIRRORS = [
+  "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/",
+  "https://unpkg.com/pyodide@0.26.2/"
+];
+
+async function cachedFetch(url) {
+  if ("caches" in window) {
+    const cache = await caches.open("pyodide-offline-v1");
+    const cached = await cache.match(url);
+    if (cached) return cached;
+    const resp = await fetch(url);
+    if (resp.ok) cache.put(url, resp.clone());
+    return resp;
+  }
+  return fetch(url);
+}
+
+function loadScriptCached(url) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const resp = await cachedFetch(url);
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const text = await resp.text();
+      const s = document.createElement("script");
+      s.textContent = text;
+      document.head.appendChild(s);
+      resolve();
+    } catch (e) {
+      reject(e);
+    }
+  });
+}
+
+async function initPython() {
+  for (let base of PYODIDE_MIRRORS) {
+    try {
+      await loadScriptCached(base + "pyodide.js");
+      pyodide = await loadPyodide({
+        indexURL: base,
+        fetch: cachedFetch
+      });
+      await setupTkinter();
+      clearLog();
+      log("Автономный Python 3.12 готов (работает без интернета)", "ok");
+      runBtn.textContent = "▶ Пуск";
+      runBtn.disabled = false;
+      return;
+    } catch (e) {
+      console.warn("Mirror failed:", base, e);
+    }
+  }
+  clearLog();
+  log("Нет кэша и нет сети. Подключитесь к интернету 1 раз для загрузки Python.", "err");
+}
+
+window._tkDraw = function(jsonStr) {
+  const data = JSON.parse(jsonStr);
+  const c = document.getElementById("tk-canvas");
+  if (c.width !== data.w || c.height !== data.h) {
+    c.width = data.w;
+    c.height = data.h;
+  }
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = data.bg || "#ffffff";
+  ctx.fillRect(0, 0, c.width, c.height);
+
+  for (const item of data.items) {
+    if (item.state === "hidden") continue;
+    ctx.save();
+    if (item.type === "rectangle") {
+      const [x1, y1, x2, y2] = item.coords;
+      if (item.fill) { ctx.fillStyle = item.fill; ctx.fillRect(x1, y1, x2 - x1, y2 - y1); }
+      if (item.outline !== "" && (item.outline || !item.fill)) {
+        ctx.strokeStyle = item.outline || "#000000";
+        ctx.lineWidth = item.width || 1;
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      }
+    } else if (item.type === "oval") {
+      const [x1, y1, x2, y2] = item.coords;
+      ctx.beginPath();
+      ctx.ellipse((x1 + x2) / 2, (y1 + y2) / 2, Math.abs(x2 - x1) / 2, Math.abs(y2 - y1) / 2, 0, 0, Math.PI * 2);
+      if (item.fill) { ctx.fillStyle = item.fill; ctx.fill(); }
+      if (item.outline !== "" && (item.outline || !item.fill)) {
+        ctx.strokeStyle = item.outline || "#000000";
+        ctx.lineWidth = item.width || 1;
+        ctx.stroke();
+      }
+    } else if (item.type === "line") {
+      const pts = item.coords;
+      if (pts.length >= 4) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0], pts[1]);
+        for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+        ctx.strokeStyle = item.fill || "#000000";
+        ctx.lineWidth = item.width || 1;
+        ctx.stroke();
+      }
+    } else if (item.type === "polygon") {
+      const pts = item.coords;
+      if (pts.length >= 6) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0], pts[1]);
+        for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+        ctx.closePath();
+        if (item.fill) { ctx.fillStyle = item.fill; ctx.fill(); }
+        if (item.outline) {
+          ctx.strokeStyle = item.outline;
+          ctx.lineWidth = item.width || 1;
+          ctx.stroke();
+        }
+      }
+    } else if (item.type === "text") {
+      const [x, y] = item.coords;
+      ctx.fillStyle = item.fill || "#000000";
+      ctx.font = item.font || "16px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(item.text || "", x, y);
+    } else if (item.type === "image") {
+      const [x, y] = item.coords;
+      const img = loadedImages[item.file];
+      if (img && img.complete && img.naturalWidth > 0) {
+        ctx.drawImage(img, x - img.naturalWidth / 2, y - img.naturalHeight / 2);
+      }
+    }
+    ctx.restore();
+  }
+};
+
+window._tkSchedule = function(ms, cbId) {
+  if (!isRunning) return;
+  const tid = setTimeout(() => {
+    if (!isRunning) return;
+    try {
+      pyodide.runPython(`tkinter._run_cb(${cbId})`);
+    } catch (e) {
+      log(String(e), "err");
+      stopCode();
+    }
+  }, ms);
+  timers.push(tid);
+};
+
+async function setupTkinter() {
+  await pyodide.runPythonAsync(`
+import sys, types, json, js
+
+tk_mod = types.ModuleType("tkinter")
+_callbacks = {}
+_cb_seq = 0
+_active_canvas = None
+
+def _run_cb(cid):
+    fn = _callbacks.pop(cid, None)
+    if fn:
+        fn()
+        if _active_canvas:
+            _active_canvas._render()
+
+tk_mod._run_cb = _run_cb
+
+class PhotoImage:
+    def __init__(self, file="", **kw):
+        self.file = file
+
+class Tk:
+    def __init__(self):
+        pass
+    def title(self, t=""):
+        pass
+    def geometry(self, g=""):
+        pass
+    def after(self, ms, func=None, *args):
+        global _cb_seq
+        if func is None:
+            return
+        _cb_seq += 1
+        cid = _cb_seq
+        _callbacks[cid] = (lambda: func(*args)) if args else func
+        js._tkSchedule(ms, cid)
+        return cid
+    def mainloop(self):
+        if _active_canvas:
+            _active_canvas._render()
+
+class Canvas:
+    def __init__(self, master=None, width=400, height=400, bg="white", **kw):
+        global _active_canvas
+        self.w = int(width)
+        self.h = int(height)
+        self.bg = bg
+        self._items = []
+        self._seq = 0
+        _active_canvas = self
+
+    def pack(self, **kw):
+        self._render()
+
+    def _add(self, itype, coords, kw):
+        self._seq += 1
+        raw_tags = kw.get("tags", ())
+        if isinstance(raw_tags, str):
+            tags = [raw_tags]
+        else:
+            tags = list(raw_tags)
+        item = {
+            "id": self._seq,
+            "type": itype,
+            "coords": [float(c) for c in coords],
+            "fill": kw.get("fill", "black" if itype in ("line", "text") else ""),
+            "outline": kw.get("outline", None),
+            "width": kw.get("width", 1),
+            "state": kw.get("state", "normal"),
+            "text": kw.get("text", ""),
+            "font": kw.get("font", "16px sans-serif"),
+            "file": kw["image"].file if "image" in kw and hasattr(kw["image"], "file") else "",
+            "tags": tags
+        }
+        self._items.append(item)
+        self._render()
+        return item["id"]
+
+    def create_rectangle(self, x1, y1, x2, y2, **kw):
+        return self._add("rectangle", [x1, y1, x2, y2], kw)
+
+    def create_oval(self, x1, y1, x2, y2, **kw):
+        return self._add("oval", [x1, y1, x2, y2], kw)
+
+    def create_line(self, *args, **kw):
+        return self._add("line", args, kw)
+
+    def create_polygon(self, *args, **kw):
+        return self._add("polygon", args, kw)
+
+    def create_text(self, x, y, **kw):
+        return self._add("text", [x, y], kw)
+
+    def create_image(self, x, y, **kw):
+        return self._add("image", [x, y], kw)
+
+    def _find(self, target):
+        if target == "all":
+            return list(self._items)
+        if isinstance(target, int):
+            return [it for it in self._items if it["id"] == target]
+        return [it for it in self._items if target in it["tags"]]
+
+    def move(self, target, dx, dy):
+        for it in self._find(target):
+            for i in range(0, len(it["coords"]), 2):
+                it["coords"][i] += dx
+                it["coords"][i + 1] += dy
+        self._render()
+
+    def coords(self, target, *new_coords):
+        found = self._find(target)
+        if not found:
+            return []
+        if not new_coords:
+            return list(found[0]["coords"])
+        for it in found:
+            it["coords"] = [float(c) for c in new_coords]
+        self._render()
+
+    def itemconfig(self, target, **kw):
+        for it in self._find(target):
+            for k, v in kw.items():
+                it[k] = v
+        self._render()
+
+    def tag_raise(self, target):
+        matched = self._find(target)
+        others = [it for it in self._items if it not in matched]
+        self._items = others + matched
+        self._render()
+
+    def tag_lower(self, target):
+        matched = self._find(target)
+        others = [it for it in self._items if it not in matched]
+        self._items = matched + others
+        self._render()
+
+    def delete(self, target):
+        matched = self._find(target)
+        self._items = [it for it in self._items if it not in matched]
+        self._render()
+
+    def _render(self):
+        js._tkDraw(json.dumps({"w": self.w, "h": self.h, "bg": self.bg, "items": self._items}))
+
+tk_mod.Tk = Tk
+tk_mod.Canvas = Canvas
+tk_mod.PhotoImage = PhotoImage
+sys.modules["tkinter"] = tk_mod
+  `);
+}
+
+function stopCode() {
+  isRunning = false;
+  timers.forEach(clearTimeout);
+  timers = [];
+}
+
+async function runCode() {
+  if (!pyodide) return;
+  stopCode();
+  clearLog();
+  localStorage.setItem("thonny_tab_" + activeTab, codeEl.value);
+
+  if (!isLandscape() && !portraitScreen) {
+    portraitScreen = true;
+    updateLayout();
+  }
+
+  isRunning = true;
+  const cleanCode = codeEl.value
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'");
+
+  try {
+    await pyodide.runPythonAsync(`
+import sys, io
+tkinter._callbacks.clear()
+tkinter._active_canvas = None
+sys.stdout = io.StringIO()
+`);
+    await pyodide.runPythonAsync(cleanCode);
+    const out = pyodide.runPython("sys.stdout.getvalue()");
+    if (out) log(out.trim());
+    log("Программа запущена", "ok");
+  } catch (e) {
+    log(String(e), "err");
+    stopCode();
+  }
+}
+
+initPython();
+</script>
+</body>
+</html>
