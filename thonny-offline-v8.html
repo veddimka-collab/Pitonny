@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Thonny Mini</title>
+<style>
+  :root {
+    --bg: #1e1e1e;
+    --panel: #252526;
+    --border: #333333;
+    --text: #d4d4d4;
+    --green: #2ea043;
+    --red: #da3633;
+    --blue: #1f6feb;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  header {
+    background: var(--panel);
+    padding: 8px 10px;
+    display: flex; align-items: center; gap: 6px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  button {
+    border: none; border-radius: 6px; padding: 8px 12px;
+    font-size: 14px; font-weight: 600; color: #fff;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  button:active { opacity: 0.8; }
+  #runBtn { background: var(--green); }
+  #runBtn:disabled { background: #444; color: #888; }
+  #stopBtn { background: var(--red); }
+  #photoBtn { background: var(--blue); }
+  #clearBtn { background: #3c3c3c; margin-left: auto; }
+  #viewBtn { background: #444; min-width: 72px; }
+
+  .tabs {
+    display: flex; background: #181818; border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .tab {
+    flex: 1; padding: 8px; text-align: center; font-size: 13px;
+    color: #888; border-bottom: 2px solid transparent; cursor: pointer;
+    touch-action: manipulation;
+  }
+  .tab.active {
+    color: #fff; background: var(--bg); border-bottom-color: var(--green); font-weight: bold;
+  }
+
+  .quick-bar {
+    display: flex; gap: 4px; padding: 5px 8px; background: #2d2d2d;
+    border-bottom: 1px solid var(--border); overflow-x: auto; flex-shrink: 0;
+  }
+  .q-btn {
+    background: #3e3e42; color: #fff; padding: 5px 10px;
+    font-size: 14px; border-radius: 4px; font-family: monospace; flex-shrink: 0;
+  }
+
+  .assets-bar {
+    display: none; gap: 6px; padding: 4px 8px; background: #1b2430;
+    border-bottom: 1px solid var(--border); overflow-x: auto; flex-shrink: 0;
+    align-items: center; font-size: 12px;
+  }
+  .asset-chip {
+    background: #263849; color: #79c0ff; padding: 3px 8px; border-radius: 12px;
+    display: flex; align-items: center; gap: 5px; flex-shrink: 0;
+  }
+  .asset-del { color: #ff7b72; font-weight: bold; padding-left: 4px; }
+
+  main {
+    flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative;
+  }
+  #editorWrap, #canvasWrap {
+    width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  }
+  #canvasWrap {
+    display: none; background: #111; align-items: center; justify-content: center; overflow: auto;
+  }
+  textarea {
+    flex: 1; width: 100%; background: var(--bg); color: var(--text);
+    border: none; padding: 12px; font-size: 15px; line-height: 1.45;
+    font-family: "Menlo", "Consolas", monospace;
+    resize: none; outline: none; tab-size: 4;
+  }
+  canvas {
+    background: #ffffff; max-width: 100%; max-height: 100%;
+    object-fit: contain; box-shadow: 0 0 15px rgba(0,0,0,0.6);
+  }
+
+  #console {
+    height: 85px; background: #141414; border-top: 1px solid var(--border);
+    padding: 6px 10px; font-size: 12px; font-family: monospace;
+    overflow-y: auto; color: #8b949e; white-space: pre-wrap; flex-shrink: 0;
+  }
+  .err { color: #ff7b72; }
+  .ok { color: #3fb950; }
+
+  @media (orientation: landscape) {
+    header { padding: 4px 8px; }
+    button { padding: 5px 10px; font-size: 13px; }
+    .tab { padding: 5px; font-size: 12px; }
+    .quick-bar { padding: 3px 8px; }
+    .q-btn { padding: 3px 8px; font-size: 13px; }
+    #console { height: 55px; font-size: 11px; }
+
+    main.mode-split { flex-direction: row; }
+    main.mode-split #editorWrap { display: flex; width: 50%; border-right: 1px solid var(--border); }
+    main.mode-split #canvasWrap { display: flex; width: 50%; }
+
+    main.mode-code #editorWrap { display: flex; width: 100%; }
+    main.mode-code #canvasWrap { display: none; }
+
+    main.mode-screen #editorWrap { display: none; }
+    main.mode-screen #canvasWrap { display: flex; width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <button id="runBtn" disabled onclick="runCode()">▶ Пуск</button>
+  <button id="stopBtn" onclick="stopCode()">■ Стоп</button>
+  <button id="photoBtn" onclick="document.getElementById('fileInput').click()">+ Фото</button>
+  <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="handleImageUpload(event)">
+  <button id="clearBtn" onclick="clearCurrent()">Очистить</button>
+  <button id="viewBtn">Экран</button>
+</header>
+
+<div class="tabs">
+  <div class="tab active" id="tab0" onclick="switchTab(0)">Проект 1</div>
+  <div class="tab" id="tab1" onclick="switchTab(1)">Проект 2</div>
+</div>
+
+<div class="assets-bar" id="assetsBar"></div>
+
+<div class="quick-bar">
+  <button class="q-btn" type="button" onclick="ins('    ')">Tab</button>
+  <button class="q-btn" type="button" onclick="unindentLine()">-Tab</button>
+  <button class="q-btn" type="button" onclick="ins(':')">:</button>
+  <button class="q-btn" type="button" onclick="ins('()')">()</button>
+  <button class="q-btn" type="button" onclick="ins('[]')">[]</button>
+  <button class="q-btn" type="button" onclick="ins('&quot;&quot;')">""</button>
+  <button class="q-btn" type="button" onclick="ins('=')">=</button>
+  <button class="q-btn" type="button" onclick="ins('# ')">#</button>
+</div>
+
+<main id="mainArea" class="mode-split">
+  <div id="editorWrap">
+    <textarea id="codeArea" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+  </div>
+  <div id="canvasWrap">
+    <canvas id="tkCanvas" width="400" height="400"></canvas>
+  </div>
+</main>
+
+<div id="console">Загрузка Python 3.12...</div>
+
+<script>
+const DEFAULT_CODE_1 = `import tkinter as tk
+
+root = tk.Tk()
+root.geometry("+240+120")
+
+canvas = tk.Canvas(root, width=750, height=750, bg="white")
+canvas.pack()
+
+dverclose = canvas.create_rectangle(50, 20, 100, 100, fill="brown")
+rucka = canvas.create_oval(55, 60, 60, 65, fill="black")
+
+predmet = canvas.create_rectangle(500, 70, 530, 100, fill="red", tags="al")
+glaz1 = canvas.create_rectangle(505, 80, 508, 85, fill="black", tags=("al", "glaza"))
+rotbok = canvas.create_line(500, 95, 510, 95, width=3, fill="black", tags="al")
+
+glaz2 = canvas.create_rectangle(522, 80, 525, 85, fill="black", tags=("al", "glaza"), state="hidden")
+rot_pryamoy = canvas.create_line(508, 95, 522, 95, width=3, fill="black", tags="al", state="hidden")
+
+canvas.move("all", 0, 150)
+
+def vhod():
+    dveropen = canvas.create_rectangle(50, 170, 100, 250, fill="black")
+    canvas.tag_raise("al")
+
+def newvr():
+    mir_1 = canvas.create_rectangle(0, 0, 750, 750, fill="gray")
+    dverwhite = canvas.create_rectangle(50, 170, 100, 250, fill="white")
+    canvas.itemconfig("glaza", state="normal")
+    canvas.itemconfig(rot_pryamoy, state="normal")
+    canvas.tag_raise("al")
+
+def shag_left():
+    if canvas.coords(predmet)[0] > 55:
+        canvas.move("al", -10, 0)
+        root.after(200, shag_left)
+    else:
+        canvas.itemconfig(glaz1, state="hidden")
+        canvas.itemconfig(rotbok, state="hidden")
+        root.after(1000, vhod)
+        root.after(2000, newvr)
+
+root.after(1000, shag_left)
+root.mainloop()`;
+
+const DEFAULT_CODE_2 = `import math
+import tkinter as tk
+
+root = tk.Tk()
+canvas = tk.Canvas(root, width=400, height=400, bg="black")
+canvas.pack()
+
+cx, cy = 200, 200
+R = 100
+r_ball = 15
+angle = 0
+
+canvas.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill="white")
+ball = canvas.create_oval(0, 0, 0, 0, fill="cyan")
+
+def orbit():
+    global angle
+    x = cx + R * math.cos(angle)
+    y = cy + R * math.sin(angle)
+    canvas.coords(ball, x - r_ball, y - r_ball, x + r_ball, y + r_ball)
+    angle += 0.05
+    root.after(20, orbit)
+
+orbit()
+root.mainloop()`;
+
+let currentTab = 0;
+let projects = [
+  localStorage.getItem("thonny_p0") || DEFAULT_CODE_1,
+  localStorage.getItem("thonny_p1") || DEFAULT_CODE_2
+];
+let imagesStore = {};
+let pyodide = null;
+let timers = [];
+let isRunning = false;
+let portraitScreen = false;
+let landscapeMode = 0;
+
+const codeArea = document.getElementById("codeArea");
+const consoleEl = document.getElementById("console");
+const runBtn = document.getElementById("runBtn");
+const mainArea = document.getElementById("mainArea");
+const editorWrap = document.getElementById("editorWrap");
+const canvasWrap = document.getElementById("canvasWrap");
+const viewBtn = document.getElementById("viewBtn");
+
+codeArea.value = projects[0];
+
+let saveTimeout = null;
+function scheduleSave() {
+  projects[currentTab] = codeArea.value;
+  clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(() => {
+    localStorage.setItem("thonny_p" + currentTab, codeArea.value);
+  }, 400);
+}
+codeArea.addEventListener("input", scheduleSave);
+
+// --- Умные отступы при нажатии Enter на клавиатуре iPhone ---
+function insertNewLineWithIndent() {
+  const start = codeArea.selectionStart;
+  const end = codeArea.selectionEnd;
+  const val = codeArea.value;
+
+  const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+  const currentLine = val.substring(lineStart, start);
+
+  const indentMatch = currentLine.match(/^[ ]*/);
+  let indent = indentMatch ? indentMatch[0] : "";
+
+  const trimmed = currentLine.trimEnd();
+  if (trimmed.endsWith(":")) {
+    indent += "    ";
+  }
+
+  const insertion = "\n" + indent;
+  codeArea.value = val.substring(0, start) + insertion + val.substring(end);
+  codeArea.selectionStart = codeArea.selectionEnd = start + insertion.length;
+  scheduleSave();
+}
+
+let skipNextEnterKeydown = false;
+
+codeArea.addEventListener("beforeinput", (e) => {
+  if (e.inputType === "insertLineBreak") {
+    e.preventDefault();
+    skipNextEnterKeydown = true;
+    insertNewLineWithIndent();
+  }
+});
+
+codeArea.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    if (skipNextEnterKeydown) {
+      skipNextEnterKeydown = false;
+      return;
+    }
+    e.preventDefault();
+    insertNewLineWithIndent();
+  } else if (e.key === "Tab") {
+    e.preventDefault();
+    ins("    ");
+  }
+});
+
+function unindentLine() {
+  const start = codeArea.selectionStart;
+  const end = codeArea.selectionEnd;
+  const val = codeArea.value;
+  const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+  let spaces = 0;
+  while (spaces < 4 && val[lineStart + spaces] === " ") {
+    spaces++;
+  }
+  if (spaces > 0) {
+    codeArea.value = val.substring(0, lineStart) + val.substring(lineStart + spaces);
+    codeArea.selectionStart = Math.max(lineStart, start - spaces);
+    codeArea.selectionEnd = Math.max(lineStart, end - spaces);
+    scheduleSave();
+  }
+  codeArea.focus();
+}
+
+function switchTab(idx) {
+  stopCode();
+  projects[currentTab] = codeArea.value;
+  localStorage.setItem("thonny_p" + currentTab, codeArea.value);
+  currentTab = idx;
+  codeArea.value = projects[currentTab];
+  document.getElementById("tab0").classList.toggle("active", idx === 0);
+  document.getElementById("tab1").classList.toggle("active", idx === 1);
+}
+
+function clearCurrent() {
+  stopCode();
+  codeArea.value = "";
+  projects[currentTab] = "";
+  localStorage.setItem("thonny_p" + currentTab, "");
+}
+
+function ins(txt) {
+  const s = codeArea.selectionStart;
+  const e = codeArea.selectionEnd;
+  codeArea.value = codeArea.value.substring(0, s) + txt + codeArea.value.substring(e);
+  const pos = (txt === '()' || txt === '[]' || txt === '""') ? s + 1 : s + txt.length;
+  codeArea.selectionStart = codeArea.selectionEnd = pos;
+  codeArea.focus();
+  projects[currentTab] = codeArea.value;
+  localStorage.setItem("thonny_p" + currentTab, codeArea.value);
+}
+
+function isLandscape() {
+  return window.innerWidth > window.innerHeight;
+}
+
+function updateLayout() {
+  if (isLandscape()) {
+    editorWrap.style.display = "";
+    canvasWrap.style.display = "";
+    mainArea.className = landscapeMode === 0 ? "mode-split" : (landscapeMode === 1 ? "mode-code" : "mode-screen");
+    viewBtn.textContent = landscapeMode === 0 ? "Оба" : (landscapeMode === 1 ? "Код" : "Экран");
+  } else {
+    mainArea.className = "";
+    editorWrap.style.display = portraitScreen ? "none" : "flex";
+    canvasWrap.style.display = portraitScreen ? "flex" : "none";
+    viewBtn.textContent = portraitScreen ? "Код" : "Экран";
+  }
+}
+
+let lastToggleTime = 0;
+function toggleView(e) {
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  const now = Date.now();
+  if (now - lastToggleTime < 220) return;
+  lastToggleTime = now;
+
+  if (document.activeElement === codeArea) {
+    codeArea.blur();
+  }
+
+  if (isLandscape()) {
+    landscapeMode = (landscapeMode + 1) % 3;
+  } else {
+    portraitScreen = !portraitScreen;
+  }
+  updateLayout();
+}
+
+viewBtn.addEventListener("pointerdown", toggleView);
+viewBtn.addEventListener("click", toggleView);
+
+window.addEventListener("resize", updateLayout);
+window.addEventListener("orientationchange", () => setTimeout(updateLayout, 100));
+updateLayout();
+
+function log(msg, cls = "") {
+  const span = document.createElement("div");
+  if (cls) span.className = cls;
+  span.textContent = msg;
+  consoleEl.appendChild(span);
+  consoleEl.scrollTop = consoleEl.scrollHeight;
+}
+
+function clearLog() {
+  consoleEl.innerHTML = "";
+}
+
+function openDB() {
+  return new Promise((res, rej) => {
+    const req = indexedDB.open("ThonnyAssets", 1);
+    req.onupgradeneeded = e => e.target.result.createObjectStore("imgs");
+    req.onsuccess = e => res(e.target.result);
+    req.onerror = e => rej(e);
+  });
+}
+
+async function saveImageDB(name, dataUrl) {
+  const db = await openDB();
+  const tx = db.transaction("imgs", "readwrite");
+  tx.objectStore("imgs").put(dataUrl, name);
+}
+
+async function deleteImageDB(name) {
+  const db = await openDB();
+  const tx = db.transaction("imgs", "readwrite");
+  tx.objectStore("imgs").delete(name);
+  delete imagesStore[name];
+  renderAssetsBar();
+}
+
+async function loadImagesDB() {
+  try {
+    const db = await openDB();
+    const tx = db.transaction("imgs", "readonly");
+    const store = tx.objectStore("imgs");
+    const keysReq = store.getAllKeys();
+    keysReq.onsuccess = () => {
+      keysReq.result.forEach(k => {
+        const getReq = store.get(k);
+        getReq.onsuccess = () => {
+          const img = new Image();
+          img.src = getReq.result;
+          imagesStore[k] = img;
+          renderAssetsBar();
+        };
+      });
+    };
+  } catch (e) {}
+}
+
+function renderAssetsBar() {
+  const bar = document.getElementById("assetsBar");
+  const keys = Object.keys(imagesStore);
+  if (keys.length === 0) {
+    bar.style.display = "none";
+    return;
+  }
+  bar.style.display = "flex";
+  bar.innerHTML = "";
+  keys.forEach(k => {
+    const chip = document.createElement("div");
+    chip.className = "asset-chip";
+    chip.innerHTML = `<span onclick="insertImgSnippet('${k}')">🖼 ${k}</span><span class="asset-del" onclick="deleteImageDB('${k}')">×</span>`;
+    bar.appendChild(chip);
+  });
+}
+
+function insertImgSnippet(name) {
+  ins(`img = tk.PhotoImage(file="${name}")\ncanvas.create_image(150, 150, image=img)\n`);
+}
+
+function handleImageUpload(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  let name = prompt("Имя файла для кода (например, hero.png):", file.name.replace(/[^a-zA-Z0-9._-]/g, "_"));
+  if (!name) return;
+  const reader = new FileReader();
+  reader.onload = async (e) => {
+    const dataUrl = e.target.result;
+    const img = new Image();
+    img.src = dataUrl;
+    imagesStore[name] = img;
+    await saveImageDB(name, dataUrl);
+    renderAssetsBar();
+    log("Картинка сохранена: " + name, "ok");
+  };
+  reader.readAsDataURL(file);
+  ev.target.value = "";
+}
+
+window._tkEngine = {
+  objects: [],
+  nextId: 1,
+  bg: "#ffffff",
+  width: 400,
+  height: 400,
+  reset() {
+    this.objects = [];
+    this.nextId = 1;
+    this.bg = "#ffffff";
+    this.width = 400;
+    this.height = 400;
+    const c = document.getElementById("tkCanvas");
+    c.width = 400;
+    c.height = 400;
+    this.draw();
+  },
+  configureCanvas(w, h, bg) {
+    const c = document.getElementById("tkCanvas");
+    if (w) { this.width = w; c.width = w; }
+    if (h) { this.height = h; c.height = h; }
+    if (bg) { this.bg = bg; }
+    this.draw();
+  },
+  addObj(obj) {
+    obj.id = this.nextId++;
+    if (!obj.state) obj.state = "normal";
+    if (!obj.tags) obj.tags = [];
+    this.objects.push(obj);
+    this.draw();
+    return obj.id;
+  },
+  find(target) {
+    if (typeof target === "number") {
+      return this.objects.filter(o => o.id === target);
+    }
+    if (target === "all") {
+      return [...this.objects];
+    }
+    return this.objects.filter(o => o.tags && o.tags.includes(target));
+  },
+  move(target, dx, dy) {
+    this.find(target).forEach(o => {
+      if (o.coords) {
+        for (let i = 0; i < o.coords.length; i += 2) {
+          o.coords[i] += dx;
+          o.coords[i + 1] += dy;
+        }
+      }
+    });
+    this.draw();
+  },
+  coords(target, newCoords) {
+    const list = this.find(target);
+    if (!list.length) return [0, 0, 0, 0];
+    if (newCoords && newCoords.length > 0) {
+      list.forEach(o => { o.coords = [...newCoords]; });
+      this.draw();
+    }
+    return list[0].coords || [0, 0, 0, 0];
+  },
+  itemconfig(target, opts) {
+    this.find(target).forEach(o => {
+      Object.assign(o, opts);
+    });
+    this.draw();
+  },
+  deleteObj(target) {
+    if (target === "all") {
+      this.objects = [];
+    } else {
+      const ids = new Set(this.find(target).map(o => o.id));
+      this.objects = this.objects.filter(o => !ids.has(o.id));
+    }
+    this.draw();
+  },
+  tagRaise(target) {
+    const matched = this.find(target);
+    const ids = new Set(matched.map(o => o.id));
+    this.objects = this.objects.filter(o => !ids.has(o.id)).concat(matched);
+    this.draw();
+  },
+  tagLower(target) {
+    const matched = this.find(target);
+    const ids = new Set(matched.map(o => o.id));
+    this.objects = matched.concat(this.objects.filter(o => !ids.has(o.id)));
+    this.draw();
+  },
+  draw() {
+    const c = document.getElementById("tkCanvas");
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = this.bg;
+    ctx.fillRect(0, 0, c.width, c.height);
+
+    for (const o of this.objects) {
+      if (o.state === "hidden") continue;
+      ctx.save();
+      if (o.type === "rectangle") {
+        const [x1, y1, x2, y2] = o.coords;
+        if (o.fill) {
+          ctx.fillStyle = o.fill;
+          ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+        }
+        if (o.outline !== "") {
+          ctx.strokeStyle = o.outline || "#000000";
+          ctx.lineWidth = o.width || 1;
+          ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        }
+      } else if (o.type === "oval") {
+        const [x1, y1, x2, y2] = o.coords;
+        const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+        const rx = Math.abs(x2 - x1) / 2, ry = Math.abs(y2 - y1) / 2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        if (o.fill) {
+          ctx.fillStyle = o.fill;
+          ctx.fill();
+        }
+        if (o.outline !== "") {
+          ctx.strokeStyle = o.outline || "#000000";
+          ctx.lineWidth = o.width || 1;
+          ctx.stroke();
+        }
+      } else if (o.type === "line") {
+        const pts = o.coords;
+        if (pts.length >= 4) {
+          ctx.beginPath();
+          ctx.moveTo(pts[0], pts[1]);
+          for (let i = 2; i < pts.length; i += 2) {
+            ctx.lineTo(pts[i], pts[i + 1]);
+          }
+          ctx.strokeStyle = o.fill || "#000000";
+          ctx.lineWidth = o.width || 1;
+          ctx.lineCap = "round";
+          ctx.stroke();
+        }
+      } else if (o.type === "polygon") {
+        const pts = o.coords;
+        if (pts.length >= 6) {
+          ctx.beginPath();
+          ctx.moveTo(pts[0], pts[1]);
+          for (let i = 2; i < pts.length; i += 2) {
+            ctx.lineTo(pts[i], pts[i + 1]);
+          }
+          ctx.closePath();
+          if (o.fill) {
+            ctx.fillStyle = o.fill;
+            ctx.fill();
+          }
+          if (o.outline !== "") {
+            ctx.strokeStyle = o.outline || "#000000";
+            ctx.lineWidth = o.width || 1;
+            ctx.stroke();
+          }
+        }
+      } else if (o.type === "text") {
+        const [x, y] = o.coords;
+        ctx.fillStyle = o.fill || "#000000";
+        ctx.font = o.font || "16px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(o.text || "", x, y);
+      } else if (o.type === "image") {
+        const [x, y] = o.coords;
+        const img = imagesStore[o.file];
+        if (img && img.complete) {
+          ctx.drawImage(img, x - img.width / 2, y - img.height / 2);
+        }
+      }
+      ctx.restore();
+    }
+  }
+};
+
+window.addEventListener("keydown", (e) => {
+  if (!isRunning || !pyodide || document.activeElement === codeArea) return;
+  const map = { ArrowLeft: "<Left>", ArrowRight: "<Right>", ArrowUp: "<Up>", ArrowDown: "<Down>", " ": "<space>" };
+  const evName = map[e.key] || `<KeyPress-${e.key}>`;
+  try {
+    pyodide.runPython(`_tk_trigger_event("${evName}", 0, 0)`);
+  } catch (err) {}
+});
+
+window._tkSchedule = (ms, cbId) => {
+  if (!isRunning) return;
+  const t = setTimeout(() => {
+    if (!isRunning || !pyodide) return;
+    try {
+      pyodide.runPython(`_tk_run_cb(${cbId})`);
+    } catch (err) {
+      log(err.toString(), "err");
+      stopCode();
+    }
+  }, ms);
+  timers.push(t);
+};
+
+function stopCode() {
+  isRunning = false;
+  timers.forEach(clearTimeout);
+  timers = [];
+}
+
+const PYODIDE_MIRRORS = [
+  "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/",
+  "https://unpkg.com/pyodide@0.26.2/"
+];
+
+function loadScriptTag(url, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = url;
+    const timer = setTimeout(() => {
+      s.remove();
+      reject(new Error("Тайм-аут загрузки"));
+    }, timeoutMs);
+    s.onload = () => { clearTimeout(timer); resolve(); };
+    s.onerror = () => { clearTimeout(timer); s.remove(); reject(new Error("Ошибка сети")); };
+    document.head.appendChild(s);
+  });
+}
+
+async function initPyodide() {
+  await loadImagesDB();
+
+  let baseUrl = PYODIDE_MIRRORS[0];
+  let loaded = false;
+
+  for (const mirror of PYODIDE_MIRRORS) {
+    try {
+      log("Подключение к " + new URL(mirror).hostname + "...");
+      await loadScriptTag(mirror + "pyodide.js", 8000);
+      if (typeof loadPyodide !== "undefined") {
+        baseUrl = mirror;
+        loaded = true;
+        break;
+      }
+    } catch (e) {
+      log("Сервер не ответил, пробую резервный...");
+    }
+  }
+
+  if (!loaded || typeof loadPyodide === "undefined") {
+    clearLog();
+    log("Нет доступа к серверам Python. Проверьте интернет (или включите VPN на 10 секунд).", "err");
+    return;
+  }
+
+  try {
+    log("Скачивание ядра Python (~15 МБ, подождите 5-10 сек)...");
+    pyodide = await loadPyodide({ indexURL: baseUrl });
+    clearLog();
+    log("Python 3.12 готов! Нажмите ▶ Пуск", "ok");
+    runBtn.disabled = false;
+  } catch (e) {
+    clearLog();
+    log("Ошибка распаковки: " + e.message, "err");
+  }
+}
+
+const TK_SHIM_PY = `
+import sys, types, js
+from pyodide.ffi import to_js
+
+_callbacks = {}
+_cb_counter = 0
+_event_handlers = {}
+
+def _tk_run_cb(cid):
+    fn = _callbacks.pop(cid, None)
+    if fn:
+        fn()
+
+class _Event:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+def _tk_trigger_event(ev_name, x, y):
+    fn = _event_handlers.get(ev_name)
+    if fn:
+        fn(_Event(x, y))
+
+def _norm_tags(t):
+    if t is None:
+        return []
+    if isinstance(t, str):
+        return [t]
+    return list(t)
+
+class PhotoImage:
+    def __init__(self, file=""):
+        self.file = file
+
+class Tk:
+    def title(self, text=""):
+        pass
+    def geometry(self, spec=""):
+        pass
+    def configure(self, **kw):
+        pass
+    config = configure
+    def update(self):
+        pass
+    def after(self, ms, func=None, *args):
+        global _cb_counter
+        if func is None:
+            return
+        _cb_counter += 1
+        cid = _cb_counter
+        _callbacks[cid] = lambda: func(*args)
+        js._tkSchedule(int(ms), cid)
+        return cid
+    def bind(self, event, func):
+        _event_handlers[event] = func
+    def mainloop(self):
+        js._tkEngine.draw()
+
+class Canvas:
+    def __init__(self, master=None, width=400, height=400, bg="white", **kw):
+        self.width = width
+        self.height = height
+        js._tkEngine.configureCanvas(int(width), int(height), str(bg))
+    def pack(self, **kw):
+        pass
+    def place(self, **kw):
+        pass
+    def grid(self, **kw):
+        pass
+    def bind(self, event, func):
+        _event_handlers[event] = func
+    def _create(self, shape_type, coords, kw):
+        obj = {
+            "type": shape_type,
+            "coords": [float(c) for c in coords],
+            "tags": _norm_tags(kw.get("tags")),
+            "state": kw.get("state", "normal")
+        }
+        if "fill" in kw: obj["fill"] = kw["fill"]
+        if "outline" in kw: obj["outline"] = kw["outline"]
+        if "width" in kw: obj["width"] = float(kw["width"])
+        if "text" in kw: obj["text"] = str(kw["text"])
+        if "font" in kw: obj["font"] = str(kw["font"])
+        if "image" in kw and hasattr(kw["image"], "file"):
+            obj["file"] = kw["image"].file
+        return js._tkEngine.addObj(to_js(obj, dict_converter=js.Object.fromEntries))
+    def create_rectangle(self, *args, **kw):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        return self._create("rectangle", args, kw)
+    def create_oval(self, *args, **kw):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        return self._create("oval", args, kw)
+    def create_line(self, *args, **kw):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        return self._create("line", args, kw)
+    def create_polygon(self, *args, **kw):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        return self._create("polygon", args, kw)
+    def create_text(self, x, y, **kw):
+        return self._create("text", [x, y], kw)
+    def create_image(self, x, y, **kw):
+        return self._create("image", [x, y], kw)
+    def move(self, target, dx, dy):
+        js._tkEngine.move(target, float(dx), float(dy))
+    def coords(self, target, *args):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        res = js._tkEngine.coords(target, to_js(list(args)) if args else None)
+        return list(res)
+    def itemconfig(self, target, **kw):
+        if "tags" in kw:
+            kw["tags"] = _norm_tags(kw["tags"])
+        js._tkEngine.itemconfig(target, to_js(kw, dict_converter=js.Object.fromEntries))
+    itemconfigure = itemconfig
+    def delete(self, target):
+        js._tkEngine.deleteObj(target)
+    def tag_raise(self, target):
+        js._tkEngine.tagRaise(target)
+    lift = tag_raise
+    def tag_lower(self, target):
+        js._tkEngine.tagLower(target)
+    lower = tag_lower
+
+_tk_mod = types.ModuleType("tkinter")
+_tk_mod.Tk = Tk
+_tk_mod.Canvas = Canvas
+_tk_mod.PhotoImage = PhotoImage
+sys.modules["tkinter"] = _tk_mod
+sys.modules["Tkinter"] = _tk_mod
+`;
+
+async function runCode() {
+  if (!pyodide) return;
+  stopCode();
+  clearLog();
+  window._tkEngine.reset();
+
+  if (!isLandscape()) {
+    portraitScreen = true;
+    updateLayout();
+  } else if (landscapeMode === 1) {
+    landscapeMode = 0;
+    updateLayout();
+  }
+
+  let userCode = codeArea.value
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'");
+
+  isRunning = true;
+  try {
+    pyodide.setStdout({ batched: (s) => log(s) });
+    pyodide.setStderr({ batched: (s) => log(s, "err") });
+    await pyodide.runPythonAsync(TK_SHIM_PY);
+    await pyodide.runPythonAsync(userCode);
+  } catch (err) {
+    log(err.toString(), "err");
+    stopCode();
+  }
+}
+
+initPyodide();
+</script>
+</body>
+</html>
