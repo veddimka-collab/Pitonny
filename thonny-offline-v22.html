@@ -1,0 +1,1408 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>Thonny Mini</title>
+<style>
+  :root {
+    --bg: #1e1e1e;
+    --panel: #252526;
+    --border: #333333;
+    --text: #d4d4d4;
+    --comment: #ffd866;
+    --kw: #c586c0;
+    --builtin: #4ec9b0;
+    --func: #dcdcaa;
+    --str: #ce9178;
+    --num: #b5cea8;
+    --green: #2ea043;
+    --red: #da3633;
+    --blue: #1f6feb;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    width: 100%; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+    overflow: hidden;
+    overscroll-behavior: none;
+    display: flex; flex-direction: column;
+  }
+  header {
+    background: var(--panel);
+    padding: 5px 6px;
+    padding-top: max(5px, env(safe-area-inset-top));
+    padding-left: max(6px, env(safe-area-inset-left));
+    padding-right: max(6px, env(safe-area-inset-right));
+    display: flex; align-items: center; gap: 4px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  button {
+    border: none; border-radius: 6px; padding: 6px 8px;
+    font-size: 12px; font-weight: 600; color: #fff;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    flex-shrink: 0;
+  }
+  button:active { opacity: 0.8; }
+  #runBtn { background: var(--green); }
+  #runBtn:disabled { background: #444; color: #888; }
+  #stopBtn { background: var(--red); }
+  #photoBtn { background: var(--blue); }
+  #savePyBtn { background: #8957e5; }
+  #clearBtn { background: #3c3c3c; margin-left: auto; }
+  #viewBtn { background: #444; min-width: 54px; }
+
+  .tabs {
+    display: flex; background: #181818; border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  .tab {
+    flex: 1; padding: 6px; text-align: center; font-size: 13px;
+    color: #888; border-bottom: 2px solid transparent; cursor: pointer;
+    touch-action: manipulation;
+  }
+  .tab.active {
+    color: #fff; background: var(--bg); border-bottom-color: var(--green); font-weight: bold;
+  }
+
+  .quick-bar {
+    display: flex; gap: 4px; padding: 4px 8px;
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+    background: #2d2d2d;
+    border-bottom: 1px solid var(--border); overflow-x: auto; flex-shrink: 0;
+  }
+  .q-btn {
+    background: #3e3e42; color: #fff; padding: 5px 10px;
+    font-size: 13px; border-radius: 4px; font-family: monospace; flex-shrink: 0;
+    touch-action: manipulation;
+  }
+
+  .assets-bar {
+    display: none; gap: 6px; padding: 4px 8px;
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+    background: #1b2430;
+    border-bottom: 1px solid var(--border); overflow-x: auto; flex-shrink: 0;
+    align-items: center; font-size: 12px;
+  }
+  .asset-chip {
+    background: #263849; color: #79c0ff; padding: 3px 8px; border-radius: 12px;
+    display: flex; align-items: center; gap: 5px; flex-shrink: 0;
+  }
+  .asset-del { color: #ff7b72; font-weight: bold; padding-left: 4px; }
+
+  main {
+    flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative;
+    width: 100%; min-height: 0;
+  }
+  #editorWrap, #canvasWrap {
+    width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden;
+    min-height: 0; position: relative;
+  }
+  #canvasWrap {
+    display: none; background: #111; align-items: center; justify-content: center; overflow: hidden;
+  }
+
+  .editor-stack {
+    position: relative;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  #highlightLayer, #codeArea {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    margin: 0;
+    border: none;
+    padding: 8px 10px;
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+    font-size: 16px;
+    line-height: 1.4;
+    font-family: "Menlo", "Consolas", monospace;
+    letter-spacing: 0px;
+    tab-size: 4;
+    -moz-tab-size: 4;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+    box-sizing: border-box;
+  }
+  #highlightLayer {
+    z-index: 1;
+    color: var(--text);
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .py-comment { color: var(--comment); }
+  .py-kw { color: var(--kw); }
+  .py-builtin { color: var(--builtin); }
+  .py-func { color: var(--func); }
+  .py-str { color: var(--str); }
+  .py-num { color: var(--num); }
+
+  #codeArea {
+    z-index: 2;
+    background: transparent;
+    color: transparent;
+    caret-color: #ffffff;
+    resize: none;
+    outline: none;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  #codeArea::selection {
+    background: rgba(38, 79, 120, 0.75);
+  }
+
+  body.kb-open #highlightLayer,
+  body.kb-open #codeArea {
+    padding-bottom: var(--kb-height, 340px);
+  }
+
+  canvas {
+    background: #ffffff; max-width: 100%; max-height: 100%;
+    object-fit: contain; box-shadow: 0 0 15px rgba(0,0,0,0.6);
+  }
+
+  #console {
+    height: 105px; background: #141414; border-top: 1px solid var(--border);
+    padding: 6px 10px;
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+    font-size: 12px; line-height: 1.35; font-family: monospace;
+    overflow-y: auto; color: #8b949e; white-space: pre-wrap; flex-shrink: 0;
+    transition: height 0.15s ease;
+  }
+  #console.expanded {
+    height: 45%;
+  }
+  .err { color: #ff7b72; }
+  .ok { color: #3fb950; }
+
+  body.kb-open .tabs,
+  body.kb-open #console {
+    display: none !important;
+  }
+
+  @media (orientation: landscape) {
+    header { padding-top: 3px; padding-bottom: 3px; }
+    button { padding: 4px 8px; font-size: 12px; }
+    .tab { padding: 4px; font-size: 12px; }
+    .quick-bar { padding-top: 2px; padding-bottom: 2px; }
+    .q-btn { padding: 3px 8px; font-size: 12px; }
+    #console { height: 64px; font-size: 11px; }
+    #console.expanded { height: 48%; }
+
+    body.kb-open header {
+      display: none !important;
+    }
+
+    main.mode-split { flex-direction: row; }
+    main.mode-split #editorWrap { display: flex; width: 50%; height: 100%; border-right: 1px solid var(--border); }
+    main.mode-split #canvasWrap { display: flex; width: 50%; height: 100%; }
+
+    main.mode-code #editorWrap { display: flex; width: 100%; height: 100%; }
+    main.mode-code #canvasWrap { display: none; }
+
+    main.mode-screen #editorWrap { display: none; }
+    main.mode-screen #canvasWrap { display: flex; width: 100%; height: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <button id="runBtn" type="button" disabled>▶ Пуск</button>
+  <button id="stopBtn" type="button">■ Стоп</button>
+  <button id="photoBtn" type="button">+ Фото</button>
+  <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="handleImageUpload(event)">
+  <button id="savePyBtn" type="button">💾 .py</button>
+  <button id="clearBtn" type="button">Очистить</button>
+  <button id="viewBtn" type="button">Экран</button>
+</header>
+
+<div class="tabs">
+  <div class="tab active" id="tab0" data-tab="0">Проект 1</div>
+  <div class="tab" id="tab1" data-tab="1">Проект 2</div>
+  <div class="tab" id="tab2" data-tab="2">Проект 3</div>
+</div>
+
+<div class="assets-bar" id="assetsBar"></div>
+
+<div class="quick-bar" id="quickBar">
+  <button class="q-btn" type="button" data-ins="    ">Tab</button>
+  <button class="q-btn" type="button" id="unindentBtn">-Tab</button>
+  <button class="q-btn" type="button" data-ins=":">:</button>
+  <button class="q-btn" type="button" data-ins="()">()</button>
+  <button class="q-btn" type="button" data-ins="[]">[]</button>
+  <button class="q-btn" type="button" data-ins='""'>""</button>
+  <button class="q-btn" type="button" data-ins="=">=</button>
+  <button class="q-btn" type="button" data-ins="# ">#</button>
+  <button class="q-btn" type="button" id="openPyBtn">📂 Открыть .py</button>
+  <input type="file" id="pyOpenInput" accept=".py,text/x-python,text/plain" style="display:none" onchange="openPyFile(event)">
+</div>
+
+<main id="mainArea" class="mode-split">
+  <div id="editorWrap">
+    <div class="editor-stack">
+      <div id="highlightLayer" aria-hidden="true"></div>
+      <textarea id="codeArea" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" inputmode="text"></textarea>
+    </div>
+  </div>
+  <div id="canvasWrap">
+    <canvas id="tkCanvas" width="400" height="400"></canvas>
+  </div>
+</main>
+
+<div id="console" title="Нажмите, чтобы развернуть/свернуть консоль">Загрузка Python 3.12...</div>
+
+<script>
+const DEFAULT_CODE_1 = `import tkinter as tk
+
+root = tk.Tk()
+root.geometry("+240+120")
+
+canvas = tk.Canvas(root, width=750, height=750, bg="white")
+canvas.pack()
+
+# Рисуем дверь и персонажа
+dverclose = canvas.create_rectangle(50, 20, 100, 100, fill="brown")
+rucka = canvas.create_oval(55, 60, 60, 65, fill="black")
+
+predmet = canvas.create_rectangle(500, 70, 530, 100, fill="red", tags="al")
+glaz1 = canvas.create_rectangle(505, 80, 508, 85, fill="black", tags=("al", "glaza"))
+rotbok = canvas.create_line(500, 95, 510, 95, width=3, fill="black", tags="al")
+
+glaz2 = canvas.create_rectangle(522, 80, 525, 85, fill="black", tags=("al", "glaza"), state="hidden")
+rot_pryamoy = canvas.create_line(508, 95, 522, 95, width=3, fill="black", tags="al", state="hidden")
+
+canvas.move("all", 0, 150)
+
+def vhod():
+    dveropen = canvas.create_rectangle(50, 170, 100, 250, fill="black")
+    canvas.tag_raise("al")
+
+def newvr():
+    mir_1 = canvas.create_rectangle(0, 0, 750, 750, fill="gray")
+    dverwhite = canvas.create_rectangle(50, 170, 100, 250, fill="white")
+    canvas.itemconfig("glaza", state="normal")
+    canvas.itemconfig(rot_pryamoy, state="normal")
+    canvas.tag_raise("al")
+
+def shag_left():
+    if canvas.coords(predmet)[0] > 55:
+        canvas.move("al", -10, 0)
+        root.after(200, shag_left)
+    else:
+        canvas.itemconfig(glaz1, state="hidden")
+        canvas.itemconfig(rotbok, state="hidden")
+        root.after(1000, vhod)
+        root.after(2000, newvr)
+
+root.after(1000, shag_left)
+root.mainloop()`;
+
+const DEFAULT_CODE_2 = `import math
+import tkinter as tk
+
+root = tk.Tk()
+canvas = tk.Canvas(root, width=400, height=400, bg="black")
+canvas.pack()
+
+# Движение шарика по орбите
+cx, cy = 200, 200
+R = 100
+r_ball = 15
+angle = 0
+
+canvas.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill="white")
+ball = canvas.create_oval(0, 0, 0, 0, fill="cyan")
+
+def orbit():
+    global angle
+    x = cx + R * math.cos(angle)
+    y = cy + R * math.sin(angle)
+    canvas.coords(ball, x - r_ball, y - r_ball, x + r_ball, y + r_ball)
+    angle += 0.05
+    root.after(20, orbit)
+
+orbit()
+root.mainloop()`;
+
+const DEFAULT_CODE_3 = `import tkinter as tk
+
+root = tk.Tk()
+canvas = tk.Canvas(root, width=400, height=400, bg="white")
+canvas.pack()
+
+# Проект 3 готов к работе!
+
+root.mainloop()`;
+
+let currentTab = 0;
+let projects = [
+  localStorage.getItem("thonny_p0") || DEFAULT_CODE_1,
+  localStorage.getItem("thonny_p1") || DEFAULT_CODE_2,
+  localStorage.getItem("thonny_p2") !== null ? localStorage.getItem("thonny_p2") : DEFAULT_CODE_3
+];
+let imagesStore = {};
+let pyodide = null;
+let timers = [];
+let isRunning = false;
+window.runGeneration = 0;
+let portraitScreen = false;
+let landscapeMode = 0;
+
+const codeArea = document.getElementById("codeArea");
+const highlightLayer = document.getElementById("highlightLayer");
+const consoleEl = document.getElementById("console");
+const runBtn = document.getElementById("runBtn");
+const stopBtn = document.getElementById("stopBtn");
+const photoBtn = document.getElementById("photoBtn");
+const savePyBtn = document.getElementById("savePyBtn");
+const clearBtn = document.getElementById("clearBtn");
+const mainArea = document.getElementById("mainArea");
+const editorWrap = document.getElementById("editorWrap");
+const canvasWrap = document.getElementById("canvasWrap");
+const viewBtn = document.getElementById("viewBtn");
+
+function escapeHtml(str) {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+const PY_KEYWORDS = new Set([
+  "def", "if", "elif", "else", "for", "while", "in", "not", "and", "or",
+  "import", "from", "as", "return", "global", "nonlocal", "class",
+  "try", "except", "finally", "raise", "with", "pass", "break", "continue",
+  "lambda", "yield", "del", "assert", "is"
+]);
+
+const PY_BUILTINS = new Set([
+  "True", "False", "None", "print", "range", "len", "int", "float", "str",
+  "list", "dict", "tuple", "set", "bool", "abs", "min", "max", "sum",
+  "round", "enumerate", "zip", "open", "type", "isinstance"
+]);
+
+function highlightCodeSegment(seg) {
+  if (!seg) return "";
+  // Разбиваем по идентификаторам и числам, сохраняя разделители точно посимвольно
+  const parts = seg.split(/([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*|\b\d+(?:\.\d+)?\b)/);
+  let out = "";
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (!p) continue;
+    if (PY_KEYWORDS.has(p)) {
+      out += `<span class="py-kw">${escapeHtml(p)}</span>`;
+    } else if (PY_BUILTINS.has(p)) {
+      out += `<span class="py-builtin">${escapeHtml(p)}</span>`;
+    } else if (/^\d+(?:\.\d+)?$/.test(p)) {
+      out += `<span class="py-num">${escapeHtml(p)}</span>`;
+    } else if (/^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*$/.test(p)) {
+      const next = parts[i + 1] || "";
+      if (/^\s*\(/.test(next)) {
+        out += `<span class="py-func">${escapeHtml(p)}</span>`;
+      } else {
+        out += escapeHtml(p);
+      }
+    } else {
+      out += escapeHtml(p);
+    }
+  }
+  return out;
+}
+
+function renderHighlight() {
+  const text = codeArea.value;
+  const lines = text.split("\n");
+  const htmlLines = lines.map(line => {
+    let out = "";
+    let i = 0;
+    let buf = "";
+
+    while (i < line.length) {
+      const ch = line[i];
+      if (ch === "#") {
+        if (buf) {
+          out += highlightCodeSegment(buf);
+          buf = "";
+        }
+        out += `<span class="py-comment">${escapeHtml(line.slice(i))}</span>`;
+        i = line.length;
+        break;
+      } else if (ch === '"' || ch === "'") {
+        if (buf) {
+          out += highlightCodeSegment(buf);
+          buf = "";
+        }
+        const quote = ch;
+        let j = i + 1;
+        while (j < line.length) {
+          if (line[j] === "\\" && j + 1 < line.length) {
+            j += 2;
+          } else if (line[j] === quote) {
+            j++;
+            break;
+          } else {
+            j++;
+          }
+        }
+        out += `<span class="py-str">${escapeHtml(line.slice(i, j))}</span>`;
+        i = j;
+      } else {
+        buf += ch;
+        i++;
+      }
+    }
+    if (buf) {
+      out += highlightCodeSegment(buf);
+    }
+    return out;
+  });
+  highlightLayer.innerHTML = htmlLines.join("\n") + "\n";
+  syncHighlightScroll();
+}
+
+function syncHighlightScroll() {
+  highlightLayer.scrollTop = codeArea.scrollTop;
+  highlightLayer.scrollLeft = codeArea.scrollLeft;
+}
+
+codeArea.addEventListener("scroll", syncHighlightScroll);
+
+function setEditorValue(newVal) {
+  codeArea.value = newVal;
+  renderHighlight();
+}
+
+function normalizeSpaces(str) {
+  return str.replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, " ");
+}
+
+setEditorValue(normalizeSpaces(projects[0]));
+
+window.addEventListener("scroll", () => {
+  if (window.scrollY !== 0 || window.scrollX !== 0) {
+    window.scrollTo(0, 0);
+  }
+}, { passive: true });
+
+consoleEl.addEventListener("click", () => {
+  if (window.getSelection && window.getSelection().toString().length > 0) return;
+  consoleEl.classList.toggle("expanded");
+});
+
+let saveTimeout = null;
+function scheduleSave() {
+  projects[currentTab] = codeArea.value;
+  clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(() => {
+    localStorage.setItem("thonny_p" + currentTab, codeArea.value);
+  }, 400);
+}
+
+function getLineIndent(lineStr) {
+  let count = 0;
+  for (let i = 0; i < lineStr.length; i++) {
+    const ch = lineStr[i];
+    if (ch === " " || ch === "\u00A0") count += 1;
+    else if (ch === "\t") count += 4;
+    else break;
+  }
+  return " ".repeat(count);
+}
+
+function scrollCursorAboveKeyboard() {
+  if (!document.body.classList.contains("kb-open")) return;
+  const val = codeArea.value;
+  const pos = codeArea.selectionStart;
+  const linesBefore = val.substring(0, pos).split("\n").length;
+  const lineHeight = 22.4;
+  const cursorY = linesBefore * lineHeight;
+  const vvH = window.visualViewport ? window.visualViewport.height : window.innerHeight * 0.5;
+  const visibleEditorH = Math.max(80, vvH - 110);
+  if (cursorY - codeArea.scrollTop > visibleEditorH - 30) {
+    codeArea.scrollTop = cursorY - visibleEditorH + 50;
+  }
+  syncHighlightScroll();
+}
+
+let prevValue = codeArea.value;
+
+codeArea.addEventListener("input", (e) => {
+  let val = codeArea.value;
+  let pos = codeArea.selectionStart;
+
+  if (/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/.test(val)) {
+    val = normalizeSpaces(val);
+    codeArea.value = val;
+    codeArea.setSelectionRange(pos, pos);
+  }
+
+  const isNewlineInserted =
+    (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph" ||
+     (val.length === prevValue.length + 1 && pos > 0 && val[pos - 1] === "\n"));
+
+  if (isNewlineInserted && pos > 0 && val[pos - 1] === "\n") {
+    const prevLineEnd = pos - 1;
+    const prevLineStart = val.lastIndexOf("\n", prevLineEnd - 1) + 1;
+    const prevLine = val.substring(prevLineStart, prevLineEnd);
+
+    let indent = getLineIndent(prevLine);
+    const beforeComment = prevLine.split("#")[0].trimEnd();
+    if (beforeComment.endsWith(":")) {
+      indent += "    ";
+    }
+
+    if (indent.length > 0) {
+      let existingSpacesAfter = 0;
+      while (val[pos + existingSpacesAfter] === " ") {
+        existingSpacesAfter++;
+      }
+      const needSpaces = Math.max(0, indent.length - existingSpacesAfter);
+      if (needSpaces > 0) {
+        const add = " ".repeat(needSpaces);
+        val = val.substring(0, pos) + add + val.substring(pos);
+        codeArea.value = val;
+        pos += needSpaces;
+        codeArea.setSelectionRange(pos, pos);
+      } else {
+        pos += existingSpacesAfter;
+        codeArea.setSelectionRange(pos, pos);
+      }
+      setTimeout(scrollCursorAboveKeyboard, 10);
+    }
+  }
+
+  prevValue = codeArea.value;
+  renderHighlight();
+  scheduleSave();
+});
+
+codeArea.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    ins("    ");
+  }
+});
+
+async function saveAsPy() {
+  const defaultName = `project_${currentTab + 1}.py`;
+  let fileName = prompt("Имя файла для сохранения (.py):", defaultName);
+  if (!fileName) return;
+  fileName = fileName.trim();
+  if (!fileName.toLowerCase().endsWith(".py")) {
+    fileName += ".py";
+  }
+
+  const text = codeArea.value;
+  const blob = new Blob([text], { type: "text/x-python;charset=utf-8" });
+
+  try {
+    const file = new File([blob], fileName, { type: "text/x-python" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({
+        files: [file],
+        title: fileName
+      });
+      log("Файл подготовлен: " + fileName, "ok");
+      return;
+    }
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  log("Скачан файл: " + fileName, "ok");
+}
+
+function openPyFile(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    stopCode(false);
+    const clean = normalizeSpaces(e.target.result);
+    setEditorValue(clean);
+    prevValue = clean;
+    projects[currentTab] = clean;
+    localStorage.setItem("thonny_p" + currentTab, clean);
+    log("Загружен файл: " + file.name, "ok");
+  };
+  reader.readAsText(file, "UTF-8");
+  ev.target.value = "";
+}
+
+function replaceTextAtCursor(txt, cursorOffsetFromStart = null) {
+  if (document.activeElement !== codeArea) {
+    codeArea.focus({ preventScroll: true });
+  }
+  const s = codeArea.selectionStart;
+  const e = codeArea.selectionEnd;
+  const newPos = s + (cursorOffsetFromStart !== null ? cursorOffsetFromStart : txt.length);
+
+  if (typeof codeArea.setRangeText === "function") {
+    codeArea.setRangeText(txt, s, e, "end");
+  } else {
+    const val = codeArea.value;
+    codeArea.value = val.substring(0, s) + txt + val.substring(e);
+  }
+  codeArea.setSelectionRange(newPos, newPos);
+  prevValue = codeArea.value;
+  renderHighlight();
+  scheduleSave();
+}
+
+function unindentLine() {
+  if (document.activeElement !== codeArea) {
+    codeArea.focus({ preventScroll: true });
+  }
+  const start = codeArea.selectionStart;
+  const end = codeArea.selectionEnd;
+  const val = normalizeSpaces(codeArea.value);
+  const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+  let spaces = 0;
+  if (val[lineStart] === "\t") {
+    spaces = 1;
+  } else {
+    while (spaces < 4 && val[lineStart + spaces] === " ") {
+      spaces++;
+    }
+  }
+  if (spaces > 0) {
+    if (typeof codeArea.setRangeText === "function") {
+      codeArea.setRangeText("", lineStart, lineStart + spaces, "preserve");
+    } else {
+      codeArea.value = val.substring(0, lineStart) + val.substring(lineStart + spaces);
+    }
+    const nextStart = Math.max(lineStart, start - spaces);
+    const nextEnd = Math.max(lineStart, end - spaces);
+    codeArea.setSelectionRange(nextStart, nextEnd);
+    prevValue = codeArea.value;
+    renderHighlight();
+    scheduleSave();
+  }
+}
+
+function switchTab(idx) {
+  stopCode(false);
+  projects[currentTab] = codeArea.value;
+  localStorage.setItem("thonny_p" + currentTab, codeArea.value);
+  currentTab = idx;
+  const clean = normalizeSpaces(projects[currentTab]);
+  setEditorValue(clean);
+  prevValue = clean;
+  for (let i = 0; i < 3; i++) {
+    document.getElementById("tab" + i).classList.toggle("active", idx === i);
+  }
+}
+
+function clearCurrent() {
+  stopCode(false);
+  setEditorValue("");
+  prevValue = "";
+  projects[currentTab] = "";
+  localStorage.setItem("thonny_p" + currentTab, "");
+}
+
+function ins(txt) {
+  const offset = (txt === "()" || txt === "[]" || txt === '""') ? 1 : txt.length;
+  replaceTextAtCursor(txt, offset);
+}
+
+function bindKeepKeyboardButton(el, actionFn) {
+  let lastTrigger = 0;
+  const trigger = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const now = Date.now();
+    if (now - lastTrigger < 150) return;
+    lastTrigger = now;
+    actionFn();
+  };
+  el.addEventListener("pointerdown", trigger);
+  el.addEventListener("touchstart", trigger, { passive: false });
+  el.addEventListener("mousedown", trigger);
+}
+
+document.querySelectorAll(".q-btn[data-ins]").forEach((btn) => {
+  const txt = btn.getAttribute("data-ins");
+  bindKeepKeyboardButton(btn, () => ins(txt));
+});
+
+bindKeepKeyboardButton(document.getElementById("unindentBtn"), () => unindentLine());
+
+document.getElementById("openPyBtn").addEventListener("click", (e) => {
+  e.preventDefault();
+  document.getElementById("pyOpenInput").click();
+});
+
+document.querySelectorAll(".tab").forEach((tabEl) => {
+  tabEl.addEventListener("click", () => {
+    switchTab(Number(tabEl.getAttribute("data-tab")));
+  });
+});
+
+photoBtn.addEventListener("click", () => document.getElementById("fileInput").click());
+savePyBtn.addEventListener("click", saveAsPy);
+clearBtn.addEventListener("click", clearCurrent);
+
+function isLandscape() {
+  return window.innerWidth > window.innerHeight;
+}
+
+function updateKeyboardState() {
+  const vv = window.visualViewport;
+  const vvH = vv ? vv.height : window.innerHeight;
+  const diff = window.innerHeight - vvH;
+  const kbOpen = (document.activeElement === codeArea) && (diff > 90);
+  document.body.classList.toggle("kb-open", kbOpen);
+  if (kbOpen) {
+    document.documentElement.style.setProperty("--kb-height", (diff + 40) + "px");
+    setTimeout(scrollCursorAboveKeyboard, 20);
+  }
+  window.scrollTo(0, 0);
+}
+
+codeArea.addEventListener("focus", () => {
+  consoleEl.classList.remove("expanded");
+  setTimeout(updateKeyboardState, 60);
+  setTimeout(updateKeyboardState, 300);
+});
+codeArea.addEventListener("blur", () => {
+  document.body.classList.remove("kb-open");
+  window.scrollTo(0, 0);
+});
+
+function updateLayout() {
+  updateKeyboardState();
+  if (isLandscape()) {
+    editorWrap.style.display = "";
+    canvasWrap.style.display = "";
+    mainArea.className = landscapeMode === 0 ? "mode-split" : (landscapeMode === 1 ? "mode-code" : "mode-screen");
+    viewBtn.textContent = landscapeMode === 0 ? "Оба" : (landscapeMode === 1 ? "Код" : "Экран");
+  } else {
+    mainArea.className = "";
+    editorWrap.style.display = portraitScreen ? "none" : "flex";
+    canvasWrap.style.display = portraitScreen ? "flex" : "none";
+    viewBtn.textContent = portraitScreen ? "Код" : "Экран";
+  }
+  syncHighlightScroll();
+}
+
+function handleToggleView(e) {
+  e.preventDefault();
+  e.stopPropagation();
+
+  if (document.activeElement === codeArea) {
+    codeArea.blur();
+  }
+
+  if (isLandscape()) {
+    landscapeMode = (landscapeMode + 1) % 3;
+  } else {
+    portraitScreen = !portraitScreen;
+  }
+  updateLayout();
+}
+
+viewBtn.addEventListener("click", handleToggleView);
+
+window.addEventListener("resize", updateLayout);
+window.addEventListener("orientationchange", () => setTimeout(updateLayout, 150));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", updateKeyboardState);
+}
+updateLayout();
+
+function log(msg, cls = "") {
+  const span = document.createElement("div");
+  if (cls) span.className = cls;
+  span.textContent = msg;
+  consoleEl.appendChild(span);
+  consoleEl.scrollTop = consoleEl.scrollHeight;
+}
+
+function clearLog() {
+  consoleEl.innerHTML = "";
+  consoleEl.classList.remove("expanded");
+}
+
+function openDB() {
+  return new Promise((res, rej) => {
+    const req = indexedDB.open("ThonnyAssets", 1);
+    req.onupgradeneeded = e => e.target.result.createObjectStore("imgs");
+    req.onsuccess = e => res(e.target.result);
+    req.onerror = e => rej(e);
+  });
+}
+
+async function saveImageDB(name, dataUrl) {
+  const db = await openDB();
+  const tx = db.transaction("imgs", "readwrite");
+  tx.objectStore("imgs").put(dataUrl, name);
+}
+
+async function deleteImageDB(name) {
+  const db = await openDB();
+  const tx = db.transaction("imgs", "readwrite");
+  tx.objectStore("imgs").delete(name);
+  delete imagesStore[name];
+  renderAssetsBar();
+}
+
+async function loadImagesDB() {
+  try {
+    const db = await openDB();
+    const tx = db.transaction("imgs", "readonly");
+    const store = tx.objectStore("imgs");
+    const keysReq = store.getAllKeys();
+    keysReq.onsuccess = () => {
+      keysReq.result.forEach(k => {
+        const getReq = store.get(k);
+        getReq.onsuccess = () => {
+          const img = new Image();
+          img.src = getReq.result;
+          imagesStore[k] = img;
+          renderAssetsBar();
+        };
+      });
+    };
+  } catch (e) {}
+}
+
+function renderAssetsBar() {
+  const bar = document.getElementById("assetsBar");
+  const keys = Object.keys(imagesStore);
+  if (keys.length === 0) {
+    bar.style.display = "none";
+    return;
+  }
+  bar.style.display = "flex";
+  bar.innerHTML = "";
+  keys.forEach(k => {
+    const chip = document.createElement("div");
+    chip.className = "asset-chip";
+    chip.innerHTML = `<span onclick="insertImgSnippet('${k}')">🖼 ${k}</span><span class="asset-del" onclick="deleteImageDB('${k}')">×</span>`;
+    bar.appendChild(chip);
+  });
+}
+
+function insertImgSnippet(name) {
+  ins(`img = tk.PhotoImage(file="${name}")\ncanvas.create_image(150, 150, image=img)\n`);
+}
+
+function handleImageUpload(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  let name = prompt("Имя файла для кода (например, hero.png):", file.name.replace(/[^a-zA-Z0-9._-]/g, "_"));
+  if (!name) return;
+  const reader = new FileReader();
+  reader.onload = async (e) => {
+    const dataUrl = e.target.result;
+    const img = new Image();
+    img.src = dataUrl;
+    imagesStore[name] = img;
+    await saveImageDB(name, dataUrl);
+    renderAssetsBar();
+    log("Картинка сохранена: " + name, "ok");
+  };
+  reader.readAsDataURL(file);
+  ev.target.value = "";
+}
+
+window._tkEngine = {
+  objects: [],
+  nextId: 1,
+  bg: "#ffffff",
+  width: 400,
+  height: 400,
+  reset() {
+    this.objects = [];
+    this.nextId = 1;
+    this.bg = "#ffffff";
+    this.width = 400;
+    this.height = 400;
+    const c = document.getElementById("tkCanvas");
+    c.width = 400;
+    c.height = 400;
+    this.draw();
+  },
+  configureCanvas(w, h, bg) {
+    const c = document.getElementById("tkCanvas");
+    if (w) { this.width = w; c.width = w; }
+    if (h) { this.height = h; c.height = h; }
+    if (bg) { this.bg = bg; }
+    this.draw();
+  },
+  addObj(obj) {
+    obj.id = this.nextId++;
+    if (!obj.state) obj.state = "normal";
+    if (!obj.tags) obj.tags = [];
+    this.objects.push(obj);
+    this.draw();
+    return obj.id;
+  },
+  find(target) {
+    if (typeof target === "number") {
+      return this.objects.filter(o => o.id === target);
+    }
+    if (target === "all") {
+      return [...this.objects];
+    }
+    return this.objects.filter(o => o.tags && o.tags.includes(target));
+  },
+  move(target, dx, dy) {
+    this.find(target).forEach(o => {
+      if (o.coords) {
+        for (let i = 0; i < o.coords.length; i += 2) {
+          o.coords[i] += dx;
+          o.coords[i + 1] += dy;
+        }
+      }
+    });
+    this.draw();
+  },
+  coords(target, newCoords) {
+    const list = this.find(target);
+    if (!list.length) return [0, 0, 0, 0];
+    if (newCoords && newCoords.length > 0) {
+      list.forEach(o => { o.coords = [...newCoords]; });
+      this.draw();
+    }
+    return list[0].coords || [0, 0, 0, 0];
+  },
+  itemconfig(target, opts) {
+    this.find(target).forEach(o => {
+      Object.assign(o, opts);
+    });
+    this.draw();
+  },
+  deleteObj(target) {
+    if (target === "all") {
+      this.objects = [];
+    } else {
+      const ids = new Set(this.find(target).map(o => o.id));
+      this.objects = this.objects.filter(o => !ids.has(o.id));
+    }
+    this.draw();
+  },
+  tagRaise(target) {
+    const matched = this.find(target);
+    const ids = new Set(matched.map(o => o.id));
+    this.objects = this.objects.filter(o => !ids.has(o.id)).concat(matched);
+    this.draw();
+  },
+  tagLower(target) {
+    const matched = this.find(target);
+    const ids = new Set(matched.map(o => o.id));
+    this.objects = matched.concat(this.objects.filter(o => !ids.has(o.id)));
+    this.draw();
+  },
+  draw() {
+    const c = document.getElementById("tkCanvas");
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = this.bg;
+    ctx.fillRect(0, 0, c.width, c.height);
+
+    for (const o of this.objects) {
+      if (o.state === "hidden") continue;
+      ctx.save();
+      if (o.type === "rectangle") {
+        const [x1, y1, x2, y2] = o.coords;
+        if (o.fill) {
+          ctx.fillStyle = o.fill;
+          ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+        }
+        if (o.outline !== "") {
+          ctx.strokeStyle = o.outline || "#000000";
+          ctx.lineWidth = o.width || 1;
+          ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        }
+      } else if (o.type === "oval") {
+        const [x1, y1, x2, y2] = o.coords;
+        const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+        const rx = Math.abs(x2 - x1) / 2, ry = Math.abs(y2 - y1) / 2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        if (o.fill) {
+          ctx.fillStyle = o.fill;
+          ctx.fill();
+        }
+        if (o.outline !== "") {
+          ctx.strokeStyle = o.outline || "#000000";
+          ctx.lineWidth = o.width || 1;
+          ctx.stroke();
+        }
+      } else if (o.type === "line") {
+        const pts = o.coords;
+        if (pts.length >= 4) {
+          ctx.beginPath();
+          ctx.moveTo(pts[0], pts[1]);
+          for (let i = 2; i < pts.length; i += 2) {
+            ctx.lineTo(pts[i], pts[i + 1]);
+          }
+          ctx.strokeStyle = o.fill || "#000000";
+          ctx.lineWidth = o.width || 1;
+          ctx.lineCap = "round";
+          ctx.stroke();
+        }
+      } else if (o.type === "polygon") {
+        const pts = o.coords;
+        if (pts.length >= 6) {
+          ctx.beginPath();
+          ctx.moveTo(pts[0], pts[1]);
+          for (let i = 2; i < pts.length; i += 2) {
+            ctx.lineTo(pts[i], pts[i + 1]);
+          }
+          ctx.closePath();
+          if (o.fill) {
+            ctx.fillStyle = o.fill;
+            ctx.fill();
+          }
+          if (o.outline !== "") {
+            ctx.strokeStyle = o.outline || "#000000";
+            ctx.lineWidth = o.width || 1;
+            ctx.stroke();
+          }
+        }
+      } else if (o.type === "text") {
+        const [x, y] = o.coords;
+        ctx.fillStyle = o.fill || "#000000";
+        ctx.font = o.font || "16px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(o.text || "", x, y);
+      } else if (o.type === "image") {
+        const [x, y] = o.coords;
+        const img = imagesStore[o.file];
+        if (img && img.complete) {
+          ctx.drawImage(img, x - img.width / 2, y - img.height / 2);
+        }
+      }
+      ctx.restore();
+    }
+  }
+};
+
+window.addEventListener("keydown", (e) => {
+  if (!isRunning || !pyodide || document.activeElement === codeArea) return;
+  const map = { ArrowLeft: "<Left>", ArrowRight: "<Right>", ArrowUp: "<Up>", ArrowDown: "<Down>", " ": "<space>" };
+  const evName = map[e.key] || `<KeyPress-${e.key}>`;
+  try {
+    pyodide.runPython(`_tk_trigger_event("${evName}", 0, 0)`);
+  } catch (err) {}
+});
+
+window._tkSchedule = (ms, cbId, gen) => {
+  if (!isRunning || gen !== window.runGeneration) return;
+  const t = setTimeout(() => {
+    if (!isRunning || !pyodide || gen !== window.runGeneration) return;
+    try {
+      pyodide.runPython(`_tk_run_cb(${cbId})`);
+    } catch (err) {
+      log(err.toString(), "err");
+      stopCode(false);
+    }
+  }, ms);
+  timers.push(t);
+};
+
+function stopCode(showMsg = true) {
+  window.runGeneration++;
+  const wasRunning = isRunning;
+  isRunning = false;
+  timers.forEach(clearTimeout);
+  timers = [];
+  if (pyodide) {
+    try {
+      pyodide.runPython(`_tk_clear_all()`);
+    } catch (e) {}
+  }
+  if (showMsg && wasRunning) {
+    log("■ Остановлено", "err");
+  }
+}
+
+stopBtn.addEventListener("click", (e) => {
+  e.preventDefault();
+  stopCode(true);
+});
+
+async function registerOfflineSW() {
+  if ("serviceWorker" in navigator) {
+    try {
+      await navigator.serviceWorker.register("./sw.js");
+    } catch (e) {}
+  }
+}
+
+const PYODIDE_MIRRORS = [
+  "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/",
+  "https://unpkg.com/pyodide@0.26.2/"
+];
+
+function loadScriptTag(url, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = url;
+    const timer = setTimeout(() => {
+      s.remove();
+      reject(new Error("Тайм-аут загрузки"));
+    }, timeoutMs);
+    s.onload = () => { clearTimeout(timer); resolve(); };
+    s.onerror = () => { clearTimeout(timer); s.remove(); reject(new Error("Ошибка сети")); };
+    document.head.appendChild(s);
+  });
+}
+
+async function initPyodide() {
+  await registerOfflineSW();
+  await loadImagesDB();
+
+  let baseUrl = PYODIDE_MIRRORS[0];
+  let loaded = false;
+
+  for (const mirror of PYODIDE_MIRRORS) {
+    try {
+      log(navigator.onLine ? ("Подключение к " + new URL(mirror).hostname + "...") : "Запуск из оффлайн-кэша...");
+      await loadScriptTag(mirror + "pyodide.js", 8000);
+      if (typeof loadPyodide !== "undefined") {
+        baseUrl = mirror;
+        loaded = true;
+        break;
+      }
+    } catch (e) {
+      if (navigator.onLine) {
+        log("Сервер не ответил, пробую резервный...");
+      }
+    }
+  }
+
+  if (!loaded || typeof loadPyodide === "undefined") {
+    clearLog();
+    log("Оффлайн-кэш ещё не сохранён. Откройте один раз с интернетом и дождитесь надписи «Python 3.12 готов!», после чего всё заработает без сети.", "err");
+    return;
+  }
+
+  try {
+    log(navigator.onLine ? "Загрузка ядра Python (~15 МБ)..." : "Распаковка Python из кэша...");
+    pyodide = await loadPyodide({ indexURL: baseUrl });
+    clearLog();
+    log("Python 3.12 готов! Нажмите ▶ Пуск", "ok");
+    runBtn.disabled = false;
+  } catch (e) {
+    clearLog();
+    log("Ошибка запуска Python: " + e.message, "err");
+  }
+}
+
+const TK_SHIM_PY = `
+import sys, types, js
+from pyodide.ffi import to_js
+
+_callbacks = {}
+_cb_counter = 0
+_event_handlers = {}
+_current_gen = 0
+
+def _tk_clear_all():
+    global _current_gen
+    _current_gen += 1
+    _callbacks.clear()
+    _event_handlers.clear()
+
+def _tk_run_cb(cid):
+    fn = _callbacks.pop(cid, None)
+    if fn:
+        fn()
+
+class _Event:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+def _tk_trigger_event(ev_name, x, y):
+    fn = _event_handlers.get(ev_name)
+    if fn:
+        fn(_Event(x, y))
+
+def _norm_tags(t):
+    if t is None:
+        return []
+    if isinstance(t, str):
+        return [t]
+    return list(t)
+
+class PhotoImage:
+    def __init__(self, file=""):
+        self.file = file
+
+class Tk:
+    def title(self, text=""):
+        pass
+    def geometry(self, spec=""):
+        pass
+    def configure(self, **kw):
+        pass
+    config = configure
+    def update(self):
+        pass
+    def after(self, ms, func=None, *args):
+        global _cb_counter
+        if func is None:
+            return
+        _cb_counter += 1
+        cid = _cb_counter
+        _callbacks[cid] = lambda: func(*args)
+        js._tkSchedule(int(ms), cid, js.runGeneration)
+        return cid
+    def bind(self, event, func):
+        _event_handlers[event] = func
+    def mainloop(self):
+        js._tkEngine.draw()
+
+class Canvas:
+    def __init__(self, master=None, width=400, height=400, bg="white", **kw):
+        self.width = width
+        self.height = height
+        js._tkEngine.configureCanvas(int(width), int(height), str(bg))
+    def pack(self, **kw):
+        pass
+    def place(self, **kw):
+        pass
+    def grid(self, **kw):
+        pass
+    def bind(self, event, func):
+        _event_handlers[event] = func
+    def _create(self, shape_type, coords, kw):
+        obj = {
+            "type": shape_type,
+            "coords": [float(c) for c in coords],
+            "tags": _norm_tags(kw.get("tags")),
+            "state": kw.get("state", "normal")
+        }
+        if "fill" in kw: obj["fill"] = kw["fill"]
+        if "outline" in kw: obj["outline"] = kw["outline"]
+        if "width" in kw: obj["width"] = float(kw["width"])
+        if "text" in kw: obj["text"] = str(kw["text"])
+        if "font" in kw: obj["font"] = str(kw["font"])
+        if "image" in kw and hasattr(kw["image"], "file"):
+            obj["file"] = kw["image"].file
+        return js._tkEngine.addObj(to_js(obj, dict_converter=js.Object.fromEntries))
+    def create_rectangle(self, *args, **kw):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        return self._create("rectangle", args, kw)
+    def create_oval(self, *args, **kw):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        return self._create("oval", args, kw)
+    def create_line(self, *args, **kw):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        return self._create("line", args, kw)
+    def create_polygon(self, *args, **kw):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        return self._create("polygon", args, kw)
+    def create_text(self, x, y, **kw):
+        return self._create("text", [x, y], kw)
+    def create_image(self, x, y, **kw):
+        return self._create("image", [x, y], kw)
+    def move(self, target, dx, dy):
+        js._tkEngine.move(target, float(dx), float(dy))
+    def coords(self, target, *args):
+        if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
+        res = js._tkEngine.coords(target, to_js(list(args)) if args else None)
+        return list(res)
+    def itemconfig(self, target, **kw):
+        if "tags" in kw:
+            kw["tags"] = _norm_tags(kw["tags"])
+        js._tkEngine.itemconfig(target, to_js(kw, dict_converter=js.Object.fromEntries))
+    itemconfigure = itemconfig
+    def delete(self, target):
+        js._tkEngine.deleteObj(target)
+    def tag_raise(self, target):
+        js._tkEngine.tagRaise(target)
+    lift = tag_raise
+    def tag_lower(self, target):
+        js._tkEngine.tagLower(target)
+    lower = tag_lower
+
+_tk_mod = types.ModuleType("tkinter")
+_tk_mod.Tk = Tk
+_tk_mod.Canvas = Canvas
+_tk_mod.PhotoImage = PhotoImage
+sys.modules["tkinter"] = _tk_mod
+sys.modules["Tkinter"] = _tk_mod
+`;
+
+async function runCode(e) {
+  if (e) e.preventDefault();
+  if (!pyodide || runBtn.disabled) return;
+  stopCode(false);
+  clearLog();
+  window._tkEngine.reset();
+
+  if (document.activeElement === codeArea) {
+    codeArea.blur();
+  }
+
+  if (!isLandscape()) {
+    portraitScreen = true;
+    updateLayout();
+  } else if (landscapeMode === 1) {
+    landscapeMode = 0;
+    updateLayout();
+  }
+
+  let userCode = normalizeSpaces(codeArea.value)
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'");
+
+  isRunning = true;
+  const myGen = window.runGeneration;
+  try {
+    pyodide.setStdout({ batched: (s) => log(s) });
+    pyodide.setStderr({ batched: (s) => log(s, "err") });
+    await pyodide.runPythonAsync(TK_SHIM_PY);
+    if (!isRunning || myGen !== window.runGeneration) return;
+    await pyodide.runPythonAsync(userCode);
+  } catch (err) {
+    if (isRunning && myGen === window.runGeneration) {
+      log(err.toString(), "err");
+      stopCode(false);
+    }
+  }
+}
+
+runBtn.addEventListener("click", runCode);
+
+initPyodide();
+</script>
+</body>
+</html>
