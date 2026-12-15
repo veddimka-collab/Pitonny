@@ -83,6 +83,7 @@
     justify-content: center;
     gap: 4px;
     min-height: 34px;
+    white-space: nowrap;
   }
 
   button:active {
@@ -115,10 +116,15 @@
     flex: 1;
     position: relative;
     overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
     background: #111113;
+    touch-action: none;
+  }
+
+  #canvasFrame {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
     touch-action: none;
   }
 
@@ -127,6 +133,62 @@
     touch-action: none;
     image-rendering: pixelated;
     box-shadow: 0 0 0 1px #52525b, 0 10px 30px rgba(0,0,0,0.6);
+  }
+
+  /* Угловые маркеры для ручного изменения размера холста */
+  .corner-handle {
+    position: absolute;
+    width: 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 20;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .corner-handle::after {
+    content: "";
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    background: #2563eb;
+    border: 2px solid #ffffff;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.75);
+    transition: transform 0.1s ease, background 0.1s ease;
+  }
+
+  .corner-handle.dragging::after {
+    background: #22c55e;
+    transform: scale(1.25);
+  }
+
+  .corner-handle[data-corner="nw"] { left: -17px; top: -17px; }
+  .corner-handle[data-corner="ne"] { right: -17px; top: -17px; }
+  .corner-handle[data-corner="sw"] { left: -17px; bottom: -17px; }
+  .corner-handle[data-corner="se"] { right: -17px; bottom: -17px; }
+
+  #resizeHud {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(24, 24, 27, 0.92);
+    border: 1px solid #3b82f6;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 5px 12px;
+    border-radius: 999px;
+    pointer-events: none;
+    display: none;
+    z-index: 30;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  }
+
+  #resizeHud.visible {
+    display: block;
   }
 
   .bottombar {
@@ -199,7 +261,7 @@
       width: 100%;
     }
     .bottombar {
-      width: 150px;
+      width: 165px;
       height: 100%;
       border-top: none;
       border-left: 1px solid var(--panel-border);
@@ -208,6 +270,9 @@
     .tools-row {
       flex-wrap: wrap;
       justify-content: flex-start;
+    }
+    .tools-row .group {
+      flex-wrap: wrap;
     }
     .palette-row {
       flex-wrap: wrap;
@@ -321,6 +386,7 @@
       <button id="btnGrid" class="active" title="Сетка">#</button>
       <button id="btnZoomOut" title="Уменьшить">−</button>
       <button id="btnZoomIn" title="Увеличить">+</button>
+      <button id="btnFit" title="По центру">⌖</button>
     </div>
 
     <div class="group">
@@ -330,21 +396,32 @@
   </div>
 
   <div id="workspace">
-    <canvas id="viewCanvas"></canvas>
+    <div id="resizeHud">32 × 32 px</div>
+    <div id="canvasFrame">
+      <canvas id="viewCanvas"></canvas>
+      <div class="corner-handle" data-corner="nw" title="Изменить размер за левый верхний угол"></div>
+      <div class="corner-handle" data-corner="ne" title="Изменить размер за правый верхний угол"></div>
+      <div class="corner-handle" data-corner="sw" title="Изменить размер за левый нижний угол"></div>
+      <div class="corner-handle" data-corner="se" title="Изменить размер за правый нижний угол"></div>
+    </div>
   </div>
 
   <div class="bottombar">
     <div class="tools-row">
       <div class="group">
-        <button class="tool-btn active" data-tool="pencil">✏️ Карандаш</button>
-        <button class="tool-btn" data-tool="eraser">🧽 Ластик</button>
-        <button class="tool-btn" data-tool="fill">🪣 Заливка</button>
-        <button class="tool-btn" data-tool="picker">💉 Пипетка</button>
+        <button class="tool-btn active" data-tool="pencil" title="Карандаш">✏️</button>
+        <button class="tool-btn" data-tool="line" title="Прямая линия">╱</button>
+        <button class="tool-btn" data-tool="rect" title="Прямоугольник">▭</button>
+        <button class="tool-btn" data-tool="circle" title="Круг / Овал">◯</button>
+        <button class="tool-btn" data-tool="eraser" title="Ластик">🧽</button>
+        <button class="tool-btn" data-tool="fill" title="Заливка">🪣</button>
+        <button class="tool-btn" data-tool="picker" title="Пипетка">💉</button>
       </div>
       <div class="group">
         <button class="size-btn active" data-size="1">1px</button>
         <button class="size-btn" data-size="2">2px</button>
         <button class="size-btn" data-size="3">3px</button>
+        <button id="btnShapeFill" title="Контур или заливка фигуры">Контур</button>
       </div>
     </div>
 
@@ -405,13 +482,19 @@
     }
   }, { passive: false });
 
+  document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+
   const state = {
     width: 32,
     height: 32,
     zoom: 12,
+    panX: 0,
+    panY: 0,
     showGrid: true,
-    tool: 'pencil',
+    tool: 'pencil',     // pencil | line | rect | circle | eraser | fill | picker
     brushSize: 1,
+    shapeFilled: false,
     color: '#000000',
     frames: [],
     currentFrame: 0,
@@ -419,13 +502,17 @@
     maxUndo: 30
   };
 
-  // Рабочий холст строго 1:1 с альфа-каналом (RGBA), без сетки и шахматки
   const artCanvas = document.createElement('canvas');
   const artCtx = artCanvas.getContext('2d', { alpha: true, willReadFrequently: true });
 
+  const previewCanvas = document.createElement('canvas');
+  const previewCtx = previewCanvas.getContext('2d', { alpha: true });
+
   const workspace = document.getElementById('workspace');
+  const canvasFrame = document.getElementById('canvasFrame');
   const viewCanvas = document.getElementById('viewCanvas');
   const viewCtx = viewCanvas.getContext('2d', { alpha: false });
+  const resizeHud = document.getElementById('resizeHud');
 
   const sizeLabel = document.getElementById('sizeLabel');
   const colorPicker = document.getElementById('colorPicker');
@@ -433,6 +520,7 @@
   const sizeModal = document.getElementById('sizeModal');
   const inputW = document.getElementById('inputW');
   const inputH = document.getElementById('inputH');
+  const btnShapeFill = document.getElementById('btnShapeFill');
 
   const exportModal = document.getElementById('exportModal');
   const exportPreviewImg = document.getElementById('exportPreviewImg');
@@ -479,13 +567,20 @@
     selectColor(e.target.value);
   });
 
-  function fitZoom() {
+  function updateTransform() {
+    canvasFrame.style.transform = `translate3d(${state.panX}px, ${state.panY}px, 0)`;
+  }
+
+  function fitZoomAndCenter() {
     const rect = workspace.getBoundingClientRect();
-    const pad = 24;
+    const pad = 44;
     const maxW = Math.max(64, rect.width - pad);
     const maxH = Math.max(64, rect.height - pad);
     const z = Math.floor(Math.min(maxW / state.width, maxH / state.height));
-    state.zoom = Math.max(2, Math.min(40, z));
+    state.zoom = Math.max(2, Math.min(48, z));
+    state.panX = Math.round((rect.width - state.width * state.zoom) / 2);
+    state.panY = Math.round((rect.height - state.height * state.zoom) / 2);
+    updateTransform();
   }
 
   function initCanvas(w, h) {
@@ -493,15 +588,20 @@
     state.height = h;
     artCanvas.width = w;
     artCanvas.height = h;
+    previewCanvas.width = w;
+    previewCanvas.height = h;
     artCtx.imageSmoothingEnabled = false;
+    previewCtx.imageSmoothingEnabled = false;
     artCtx.clearRect(0, 0, w, h);
+    previewCtx.clearRect(0, 0, w, h);
     state.frames = [artCtx.getImageData(0, 0, w, h)];
     state.undoStack = [];
     sizeLabel.textContent = `${w}×${h}`;
-    fitZoom();
+    fitZoomAndCenter();
     render();
   }
 
+  // Изменение размера холста с сохранением нарисованных пикселей и поддержкой Undo
   function pushUndo() {
     const snap = artCtx.getImageData(0, 0, state.width, state.height);
     state.undoStack.push(snap);
@@ -513,6 +613,17 @@
   function undo() {
     if (!state.undoStack.length) return;
     const prev = state.undoStack.pop();
+    if (prev.width !== state.width || prev.height !== state.height) {
+      state.width = prev.width;
+      state.height = prev.height;
+      artCanvas.width = prev.width;
+      artCanvas.height = prev.height;
+      previewCanvas.width = prev.width;
+      previewCanvas.height = prev.height;
+      artCtx.imageSmoothingEnabled = false;
+      previewCtx.imageSmoothingEnabled = false;
+      sizeLabel.textContent = `${prev.width}×${prev.height}`;
+    }
     artCtx.putImageData(prev, 0, 0);
     state.frames[state.currentFrame] = prev;
     render();
@@ -523,6 +634,8 @@
     const h = state.height;
     const z = state.zoom;
 
+    canvasFrame.style.width = `${w * z}px`;
+    canvasFrame.style.height = `${h * z}px`;
     viewCanvas.width = w * z;
     viewCanvas.height = h * z;
     viewCtx.imageSmoothingEnabled = false;
@@ -537,6 +650,7 @@
     }
 
     viewCtx.drawImage(artCanvas, 0, 0, w * z, h * z);
+    viewCtx.drawImage(previewCanvas, 0, 0, w * z, h * z);
 
     if (state.showGrid && z >= 5) {
       viewCtx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
@@ -556,27 +670,120 @@
     }
   }
 
-  function getPixelCoords(e) {
-    const rect = viewCanvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    const x = Math.floor((clientX - rect.left) / state.zoom);
-    const y = Math.floor((clientY - rect.top) / state.zoom);
+  // Перетаскивание углов холста для ручного изменения ширины и высоты
+  let resizeDrag = null;
+
+  document.querySelectorAll('.corner-handle').forEach(handle => {
+    handle.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add('dragging');
+
+      resizeDrag = {
+        pointerId: e.pointerId,
+        handleEl: handle,
+        corner: handle.dataset.corner,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origWidth: state.width,
+        origHeight: state.height,
+        origPanX: state.panX,
+        origPanY: state.panY,
+        origImageData: artCtx.getImageData(0, 0, state.width, state.height)
+      };
+
+      resizeHud.textContent = `${state.width} × ${state.height} px`;
+      resizeHud.classList.add('visible');
+    });
+
+    handle.addEventListener('pointermove', (e) => {
+      if (!resizeDrag || resizeDrag.pointerId !== e.pointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const dxPx = Math.round((e.clientX - resizeDrag.startClientX) / state.zoom);
+      const dyPx = Math.round((e.clientY - resizeDrag.startClientY) / state.zoom);
+
+      const isLeft = resizeDrag.corner.includes('w');
+      const isTop = resizeDrag.corner.includes('n');
+
+      let newW = isLeft ? resizeDrag.origWidth - dxPx : resizeDrag.origWidth + dxPx;
+      let newH = isTop ? resizeDrag.origHeight - dyPx : resizeDrag.origHeight + dyPx;
+
+      newW = Math.max(1, Math.min(256, newW));
+      newH = Math.max(1, Math.min(256, newH));
+
+      const appliedDx = isLeft ? (resizeDrag.origWidth - newW) : 0;
+      const appliedDy = isTop ? (resizeDrag.origHeight - newH) : 0;
+
+      if (newW !== state.width || newH !== state.height) {
+        state.width = newW;
+        state.height = newH;
+        artCanvas.width = newW;
+        artCanvas.height = newH;
+        previewCanvas.width = newW;
+        previewCanvas.height = newH;
+        artCtx.imageSmoothingEnabled = false;
+        previewCtx.imageSmoothingEnabled = false;
+
+        artCtx.clearRect(0, 0, newW, newH);
+        artCtx.putImageData(resizeDrag.origImageData, -appliedDx, -appliedDy);
+
+        state.panX = resizeDrag.origPanX + appliedDx * state.zoom;
+        state.panY = resizeDrag.origPanY + appliedDy * state.zoom;
+        updateTransform();
+
+        sizeLabel.textContent = `${newW}×${newH}`;
+        resizeHud.textContent = `${newW} × ${newH} px`;
+        render();
+      }
+    });
+
+    function endCornerDrag(e) {
+      if (!resizeDrag || resizeDrag.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+      resizeDrag.handleEl.classList.remove('dragging');
+      resizeHud.classList.remove('visible');
+
+      if (
+        state.width !== resizeDrag.origWidth ||
+        state.height !== resizeDrag.origHeight
+      ) {
+        state.undoStack.push(resizeDrag.origImageData);
+        if (state.undoStack.length > state.maxUndo) state.undoStack.shift();
+        state.frames[state.currentFrame] = artCtx.getImageData(0, 0, state.width, state.height);
+      }
+
+      resizeDrag = null;
+      render();
+    }
+
+    handle.addEventListener('pointerup', endCornerDrag);
+    handle.addEventListener('pointercancel', endCornerDrag);
+  });
+
+  function clientToPixel(clientX, clientY) {
+    const rect = workspace.getBoundingClientRect();
+    const localX = clientX - rect.left - state.panX;
+    const localY = clientY - rect.top - state.panY;
+    const x = Math.floor(localX / state.zoom);
+    const y = Math.floor(localY / state.zoom);
     return { x, y };
   }
 
-  function plotBrush(cx, cy, erase = false) {
+  function plotBrush(ctx, cx, cy, erase = false) {
     const s = state.brushSize;
     const offset = Math.floor((s - 1) / 2);
     if (erase) {
-      artCtx.clearRect(cx - offset, cy - offset, s, s);
+      ctx.clearRect(cx - offset, cy - offset, s, s);
     } else {
-      artCtx.fillStyle = state.color;
-      artCtx.fillRect(cx - offset, cy - offset, s, s);
+      ctx.fillStyle = state.color;
+      ctx.fillRect(cx - offset, cy - offset, s, s);
     }
   }
 
-  function drawLine(x0, y0, x1, y1, erase = false) {
+  function drawLineOn(ctx, x0, y0, x1, y1, erase = false) {
     let dx = Math.abs(x1 - x0);
     let dy = Math.abs(y1 - y0);
     let sx = x0 < x1 ? 1 : -1;
@@ -584,11 +791,86 @@
     let err = dx - dy;
 
     while (true) {
-      plotBrush(x0, y0, erase);
+      plotBrush(ctx, x0, y0, erase);
       if (x0 === x1 && y0 === y1) break;
       const e2 = 2 * err;
       if (e2 > -dy) { err -= dy; x0 += sx; }
       if (e2 < dx) { err += dx; y0 += sy; }
+    }
+  }
+
+  function drawRectOn(ctx, x0, y0, x1, y1) {
+    const minX = Math.min(x0, x1);
+    const maxX = Math.max(x0, x1);
+    const minY = Math.min(y0, y1);
+    const maxY = Math.max(y0, y1);
+
+    if (state.shapeFilled) {
+      ctx.fillStyle = state.color;
+      ctx.fillRect(minX, minY, maxX - minX + 1, maxY - minY + 1);
+    } else {
+      drawLineOn(ctx, minX, minY, maxX, minY, false);
+      drawLineOn(ctx, minX, maxY, maxX, maxY, false);
+      drawLineOn(ctx, minX, minY, minX, maxY, false);
+      drawLineOn(ctx, maxX, minY, maxX, maxY, false);
+    }
+  }
+
+  function drawEllipseOn(ctx, x0, y0, x1, y1) {
+    const minX = Math.min(x0, x1);
+    const maxX = Math.max(x0, x1);
+    const minY = Math.min(y0, y1);
+    const maxY = Math.max(y0, y1);
+
+    const a = (maxX - minX) / 2;
+    const b = (maxY - minY) / 2;
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+
+    if (a === 0 && b === 0) {
+      plotBrush(ctx, minX, minY, false);
+      return;
+    }
+
+    if (state.shapeFilled) {
+      ctx.fillStyle = state.color;
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const nx = a === 0 ? 0 : (x - cx) / a;
+          const ny = b === 0 ? 0 : (y - cy) / b;
+          if (nx * nx + ny * ny <= 1.0) {
+            ctx.fillRect(x, y, 1, 1);
+          }
+        }
+      }
+      return;
+    }
+
+    const steps = Math.max(32, Math.ceil(2 * Math.PI * Math.max(a, b) * 2));
+    let prevPx = null;
+    let prevPy = null;
+    for (let i = 0; i <= steps; i++) {
+      const theta = (i / steps) * 2 * Math.PI;
+      const px = Math.round(cx + a * Math.cos(theta));
+      const py = Math.round(cy + b * Math.sin(theta));
+      if (prevPx !== null && (px !== prevPx || py !== prevPy)) {
+        drawLineOn(ctx, prevPx, prevPy, px, py, false);
+      } else {
+        plotBrush(ctx, px, py, false);
+      }
+      prevPx = px;
+      prevPy = py;
+    }
+  }
+
+  function renderShapePreview(x0, y0, x1, y1) {
+    previewCtx.clearRect(0, 0, state.width, state.height);
+    if (state.tool === 'line') {
+      drawLineOn(previewCtx, x0, y0, x1, y1, false);
+    } else if (state.tool === 'rect') {
+      drawRectOn(previewCtx, x0, y0, x1, y1);
+    } else if (state.tool === 'circle') {
+      drawEllipseOn(previewCtx, x0, y0, x1, y1);
     }
   }
 
@@ -657,13 +939,62 @@
     selectColor(hex);
   }
 
+  // Мультитач: 1 палец — рисование, 2 пальца — зум (pinch) и перемещение холста (pan)
+  const activePointers = new Map();
   let isDrawing = false;
+  let isPinching = false;
+  let strokeSnapshot = null;
+  let startX = null;
+  let startY = null;
   let lastX = null;
   let lastY = null;
 
-  function onPointerDown(e) {
+  let pinchStartDist = 0;
+  let pinchStartZoom = 12;
+  let pinchAnchorWorldX = 0;
+  let pinchAnchorWorldY = 0;
+
+  function getPinchInfo() {
+    const pts = [...activePointers.values()];
+    const dx = pts[1].x - pts[0].x;
+    const dy = pts[1].y - pts[0].y;
+    const dist = Math.hypot(dx, dy);
+    const midX = (pts[0].x + pts[1].x) / 2;
+    const midY = (pts[0].y + pts[1].y) / 2;
+    return { dist, midX, midY };
+  }
+
+  function cancelCurrentStroke() {
+    if (isDrawing && strokeSnapshot) {
+      artCtx.putImageData(strokeSnapshot, 0, 0);
+      previewCtx.clearRect(0, 0, state.width, state.height);
+      render();
+    }
+    isDrawing = false;
+    strokeSnapshot = null;
+  }
+
+  workspace.addEventListener('pointerdown', (e) => {
+    if (resizeDrag) return;
     e.preventDefault();
-    const { x, y } = getPixelCoords(e);
+    workspace.setPointerCapture(e.pointerId);
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointers.size === 2) {
+      cancelCurrentStroke();
+      isPinching = true;
+      const { dist, midX, midY } = getPinchInfo();
+      const rect = workspace.getBoundingClientRect();
+      pinchStartDist = Math.max(10, dist);
+      pinchStartZoom = state.zoom;
+      pinchAnchorWorldX = (midX - rect.left - state.panX) / state.zoom;
+      pinchAnchorWorldY = (midY - rect.top - state.panY) / state.zoom;
+      return;
+    }
+
+    if (activePointers.size > 2 || isPinching) return;
+
+    const { x, y } = clientToPixel(e.clientX, e.clientY);
     if (x < 0 || y < 0 || x >= state.width || y >= state.height) return;
 
     if (state.tool === 'picker') {
@@ -671,43 +1002,93 @@
       return;
     }
 
-    pushUndo();
+    strokeSnapshot = artCtx.getImageData(0, 0, state.width, state.height);
 
     if (state.tool === 'fill') {
+      pushUndo();
       floodFill(x, y);
       state.frames[state.currentFrame] = artCtx.getImageData(0, 0, state.width, state.height);
+      strokeSnapshot = null;
       render();
       return;
     }
 
     isDrawing = true;
+    startX = x;
+    startY = y;
     lastX = x;
     lastY = y;
-    plotBrush(x, y, state.tool === 'eraser');
-    render();
-  }
 
-  function onPointerMove(e) {
-    if (!isDrawing) return;
+    if (state.tool === 'pencil' || state.tool === 'eraser') {
+      plotBrush(artCtx, x, y, state.tool === 'eraser');
+    } else {
+      renderShapePreview(startX, startY, x, y);
+    }
+    render();
+  });
+
+  workspace.addEventListener('pointermove', (e) => {
+    if (resizeDrag || !activePointers.has(e.pointerId)) return;
     e.preventDefault();
-    const { x, y } = getPixelCoords(e);
-    drawLine(lastX, lastY, x, y, state.tool === 'eraser');
-    lastX = x;
-    lastY = y;
-    render();
-  }
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-  function onPointerUp() {
+    if (isPinching && activePointers.size >= 2) {
+      const { dist, midX, midY } = getPinchInfo();
+      const rect = workspace.getBoundingClientRect();
+      const scaleFactor = dist / pinchStartDist;
+      const newZoom = Math.max(2, Math.min(60, Math.round(pinchStartZoom * scaleFactor)));
+      const zoomChanged = newZoom !== state.zoom;
+      state.zoom = newZoom;
+      state.panX = Math.round(midX - rect.left - pinchAnchorWorldX * state.zoom);
+      state.panY = Math.round(midY - rect.top - pinchAnchorWorldY * state.zoom);
+      updateTransform();
+      if (zoomChanged) render();
+      return;
+    }
+
+    if (!isDrawing || isPinching) return;
+
+    const { x, y } = clientToPixel(e.clientX, e.clientY);
+    if (state.tool === 'pencil' || state.tool === 'eraser') {
+      drawLineOn(artCtx, lastX, lastY, x, y, state.tool === 'eraser');
+      lastX = x;
+      lastY = y;
+    } else {
+      renderShapePreview(startX, startY, x, y);
+    }
+    render();
+  });
+
+  function onPointerRelease(e) {
+    if (activePointers.has(e.pointerId)) {
+      activePointers.delete(e.pointerId);
+    }
+
+    if (isPinching) {
+      if (activePointers.size < 2) {
+        isPinching = false;
+      }
+      return;
+    }
+
     if (isDrawing) {
+      if (state.tool === 'line' || state.tool === 'rect' || state.tool === 'circle') {
+        artCtx.drawImage(previewCanvas, 0, 0);
+        previewCtx.clearRect(0, 0, state.width, state.height);
+      }
+      if (strokeSnapshot) {
+        state.undoStack.push(strokeSnapshot);
+        if (state.undoStack.length > state.maxUndo) state.undoStack.shift();
+        strokeSnapshot = null;
+      }
       isDrawing = false;
       state.frames[state.currentFrame] = artCtx.getImageData(0, 0, state.width, state.height);
+      render();
     }
   }
 
-  viewCanvas.addEventListener('pointerdown', onPointerDown);
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-  window.addEventListener('pointercancel', onPointerUp);
+  workspace.addEventListener('pointerup', onPointerRelease);
+  workspace.addEventListener('pointercancel', onPointerRelease);
 
   function setTool(toolName) {
     state.tool = toolName;
@@ -728,6 +1109,12 @@
     });
   });
 
+  btnShapeFill.addEventListener('click', () => {
+    state.shapeFilled = !state.shapeFilled;
+    btnShapeFill.classList.toggle('active', state.shapeFilled);
+    btnShapeFill.textContent = state.shapeFilled ? 'Залита' : 'Контур';
+  });
+
   document.getElementById('btnUndo').addEventListener('click', undo);
 
   document.getElementById('btnGrid').addEventListener('click', (e) => {
@@ -736,19 +1123,31 @@
     render();
   });
 
-  document.getElementById('btnZoomIn').addEventListener('click', () => {
-    state.zoom = Math.min(48, state.zoom + 2);
-    render();
-  });
+  function zoomByStep(delta) {
+    const rect = workspace.getBoundingClientRect();
+    const centerX = rect.width / 2;
+    const centerY = rect.height / 2;
+    const worldX = (centerX - state.panX) / state.zoom;
+    const worldY = (centerY - state.panY) / state.zoom;
 
-  document.getElementById('btnZoomOut').addEventListener('click', () => {
-    state.zoom = Math.max(2, state.zoom - 2);
+    state.zoom = Math.max(2, Math.min(60, state.zoom + delta));
+    state.panX = Math.round(centerX - worldX * state.zoom);
+    state.panY = Math.round(centerY - worldY * state.zoom);
+    updateTransform();
+    render();
+  }
+
+  document.getElementById('btnZoomIn').addEventListener('click', () => zoomByStep(2));
+  document.getElementById('btnZoomOut').addEventListener('click', () => zoomByStep(-2));
+  document.getElementById('btnFit').addEventListener('click', () => {
+    fitZoomAndCenter();
     render();
   });
 
   document.getElementById('btnClear').addEventListener('click', () => {
     pushUndo();
     artCtx.clearRect(0, 0, state.width, state.height);
+    previewCtx.clearRect(0, 0, state.width, state.height);
     state.frames[state.currentFrame] = artCtx.getImageData(0, 0, state.width, state.height);
     render();
   });
@@ -777,7 +1176,6 @@
     sizeModal.classList.remove('open');
   });
 
-  // Подготовка точного RGBA PNG 1:1 с прозрачным фоном для Python (tkinter / PIL / pygame)
   function buildCleanPngBlob() {
     return new Promise((resolve) => {
       const exportCanvas = document.createElement('canvas');
@@ -836,7 +1234,7 @@
   });
 
   window.addEventListener('resize', () => {
-    fitZoom();
+    fitZoomAndCenter();
     render();
   });
 
