@@ -225,11 +225,17 @@
     main.mode-screen #editorWrap { display: none; }
     main.mode-screen #canvasWrap { display: flex; width: 100%; height: 100%; }
   }
+    @media (max-width: 600px) {
+    header { flex-wrap: wrap; gap: 4px; padding: 6px; }
+    header button { padding: 5px 8px; font-size: 12px; }
+  }
+
 </style>
 </head>
 <body>
 
 <header>
+  <button id="viewBtn" type="button">Экран</button>
   <button id="runBtn" type="button" disabled>▶ Пуск</button>
   <button id="stopBtn" type="button">■ Стоп</button>
   <button id="photoBtn" type="button">+ Фото</button>
@@ -237,7 +243,7 @@
   <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="handleImageUpload(event)">
   <button id="savePyBtn" type="button">💾 .py</button>
   <button id="clearBtn" type="button">Очистить</button>
-  <button id="viewBtn" type="button">Экран</button>
+  
 </header>
 
 <div class="tabs">
