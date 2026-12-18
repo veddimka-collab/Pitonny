@@ -233,6 +233,7 @@
   <button id="runBtn" type="button" disabled>▶ Пуск</button>
   <button id="stopBtn" type="button">■ Стоп</button>
   <button id="photoBtn" type="button">+ Фото</button>
+  <button id="recToggleBtn" style="background:#8957e5" onclick="toggleAudioStudio()">🎙 Звук</button>
   <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="handleImageUpload(event)">
   <button id="savePyBtn" type="button">💾 .py</button>
   <button id="clearBtn" type="button">Очистить</button>
@@ -246,6 +247,25 @@
 </div>
 
 <div class="assets-bar" id="assetsBar"></div>
+  <div id="audioStudio" style="display:none; background:#1c1926; border-bottom:1px solid #333; padding:8px; flex-direction:column; gap:6px; flex-shrink:0;">
+  <div style="display:flex; gap:6px; align-items:center;">
+    <button id="recBtn" style="background:#da3633; padding:6px 10px;" onclick="toggleRecord()">⏺ Запись</button>
+    <button style="background:#30363d; padding:6px 10px;" onclick="document.getElementById('audioFileInput').click()">📂 Файл</button>
+    <input type="file" id="audioFileInput" accept="audio/*" style="display:none" onchange="handleAudioFile(event)">
+    <span id="recStatus" style="font-size:12px; color:#c9d1d9; margin-left:4px;">Готов к записи</span>
+  </div>
+  <div id="trimBox" style="display:none; flex-direction:column; gap:6px; background:#14111c; padding:6px; border-radius:6px;">
+    <canvas id="waveCanvas" width="320" height="44" style="width:100%; height:44px; background:#0d0b12; border-radius:4px;"></canvas>
+    <div style="display:flex; gap:8px; align-items:center; font-size:11px; color:#8b949e;">
+      <span>Начало:</span><input type="range" id="trimStart" min="0" max="100" value="0" style="flex:1" oninput="drawWave()">
+      <span>Конец:</span><input type="range" id="trimEnd" min="0" max="100" value="100" style="flex:1" oninput="drawWave()">
+    </div>
+    <div style="display:flex; gap:6px;">
+      <button style="background:#1f6feb; padding:5px 10px; font-size:12px;" onclick="previewTrim()">▶ Тест</button>
+      <button style="background:#2ea043; padding:5px 10px; font-size:12px; flex:1;" onclick="saveTrimmedSound()">💾 Сохранить звук</button>
+    </div>
+  </div>
+</div>
 
 <div class="quick-bar" id="quickBar">
   <button class="q-btn" type="button" data-ins="    ">Tab</button>
@@ -1264,8 +1284,14 @@ def _norm_tags(t):
 class PhotoImage:
     def __init__(self, file=""):
         self.file = file
+def play_sound(name, loop=False):
+    js.playAudioAsset(name, loop)
 
+def stop_sound(name=None):
+    js.stopAudioAsset(name)
+        
 class Tk:
+
     def title(self, text=""):
         pass
     def geometry(self, spec=""):
@@ -1403,6 +1429,251 @@ async function runCode(e) {
 runBtn.addEventListener("click", runCode);
 
 initPyodide();
+ // === АУДИО-СТУДИЯ И ОБРЕЗКА ЗВУКА ===
+const audioAssets = {};
+const activePlayers = {};
+let audioCtx = null;
+let mediaRec = null;
+let recChunks = [];
+let rawAudioBuf = null;
+let previewSrc = null;
+
+function getAudioCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+function toggleAudioStudio() {
+  const box = document.getElementById('audioStudio');
+  box.style.display = (box.style.display === 'none' || !box.style.display) ? 'flex' : 'none';
+}
+
+async function toggleRecord() {
+  const btn = document.getElementById('recBtn');
+  const st = document.getElementById('recStatus');
+  if (!mediaRec || mediaRec.state === 'inactive') {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recChunks = [];
+      mediaRec = new MediaRecorder(stream);
+      mediaRec.ondataavailable = e => { if (e.data.size > 0) recChunks.push(e.data); };
+      mediaRec.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(recChunks, { type: mediaRec.mimeType || 'audio/webm' });
+        await loadAudioBlob(blob);
+      };
+      mediaRec.start();
+      btn.textContent = '⏹ Стоп';
+      btn.style.background = '#1f6feb';
+      st.textContent = 'Идёт запись...';
+    } catch (e) {
+      st.textContent = 'Нет доступа к микрофону';
+    }
+  } else {
+    mediaRec.stop();
+    btn.textContent = '⏺ Запись';
+    btn.style.background = '#da3633';
+    st.textContent = 'Обработка...';
+  }
+}
+
+async function handleAudioFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  document.getElementById('recStatus').textContent = 'Загрузка файла...';
+  await loadAudioBlob(file);
+  e.target.value = '';
+}
+
+async function loadAudioBlob(blob) {
+  try {
+    const ctx = getAudioCtx();
+    const arr = await blob.arrayBuffer();
+    rawAudioBuf = await ctx.decodeAudioData(arr);
+    document.getElementById('trimStart').value = 0;
+    document.getElementById('trimEnd').value = 100;
+    document.getElementById('trimBox').style.display = 'flex';
+    document.getElementById('recStatus').textContent = `Длина: ${rawAudioBuf.duration.toFixed(1)} сек`;
+    drawWave();
+  } catch (e) {
+    document.getElementById('recStatus').textContent = 'Ошибка формата аудио';
+  }
+}
+
+function drawWave() {
+  if (!rawAudioBuf) return;
+  const c = document.getElementById('waveCanvas');
+  const ctx = c.getContext('2d');
+  const w = c.width, h = c.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const data = rawAudioBuf.getChannelData(0);
+  const step = Math.ceil(data.length / w);
+  const amp = h / 2;
+
+  ctx.fillStyle = '#8957e5';
+  for (let i = 0; i < w; i++) {
+    let min = 1.0, max = -1.0;
+    for (let j = 0; j < step; j++) {
+      const datum = data[(i * step) + j];
+      if (datum < min) min = datum;
+      if (datum > max) max = datum;
+    }
+    ctx.fillRect(i, (1 + min) * amp, 1, Math.max(1, (max - min) * amp));
+  }
+
+  let s = parseInt(document.getElementById('trimStart').value);
+  let e = parseInt(document.getElementById('trimEnd').value);
+  if (s >= e) { s = Math.max(0, e - 1); document.getElementById('trimStart').value = s; }
+
+  const x1 = (s / 100) * w;
+  const x2 = (e / 100) * w;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+  ctx.fillRect(0, 0, x1, h);
+  ctx.fillRect(x2, 0, w - x2, h);
+
+  ctx.strokeStyle = '#3fb950';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x1, 0); ctx.lineTo(x1, h);
+  ctx.moveTo(x2, 0); ctx.lineTo(x2, h);
+  ctx.stroke();
+}
+
+function getTrimmedBuffer() {
+  const ctx = getAudioCtx();
+  const s = parseInt(document.getElementById('trimStart').value) / 100;
+  const e = parseInt(document.getElementById('trimEnd').value) / 100;
+  const startSample = Math.floor(s * rawAudioBuf.length);
+  const endSample = Math.max(startSample + 1, Math.floor(e * rawAudioBuf.length));
+  const len = endSample - startSample;
+  const newBuf = ctx.createBuffer(1, len, rawAudioBuf.sampleRate);
+  newBuf.getChannelData(0).set(rawAudioBuf.getChannelData(0).subarray(startSample, endSample));
+  return newBuf;
+}
+
+function previewTrim() {
+  if (!rawAudioBuf) return;
+  if (previewSrc) { try { previewSrc.stop(); } catch (e) {} }
+  const ctx = getAudioCtx();
+  const buf = getTrimmedBuffer();
+  previewSrc = ctx.createBufferSource();
+  previewSrc.buffer = buf;
+  previewSrc.connect(ctx.destination);
+  previewSrc.start();
+}
+
+function bufferToWavDataUrl(buffer) {
+  const numOfChan = 1, length = buffer.length * 2 + 44;
+  const out = new ArrayBuffer(length);
+  const view = new DataView(out);
+  const writeStr = (pos, str) => { for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i)); };
+  writeStr(0, 'RIFF'); view.setUint32(4, length - 8, true); writeStr(8, 'WAVE');
+  writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, numOfChan, true); view.setUint32(24, buffer.sampleRate, true);
+  view.setUint32(28, buffer.sampleRate * 2, true); view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true); writeStr(36, 'data'); view.setUint32(40, buffer.length * 2, true);
+
+  const data = buffer.getChannelData(0);
+  let offset = 44;
+  for (let i = 0; i < data.length; i++, offset += 2) {
+    const s = Math.max(-1, Math.min(1, data[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+  }
+  const bytes = new Uint8Array(out);
+  let bin = '';
+  for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
+  return 'data:audio/wav;base64,' + btoa(bin);
+}
+
+function saveTrimmedSound() {
+  if (!rawAudioBuf) return;
+  let name = prompt('Имя звука (без пробелов):', 'zvuk1');
+  if (!name) return;
+  name = name.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!name) name = 'zvuk';
+  if (!name.endsWith('.wav')) name += '.wav';
+
+  const wavUrl = bufferToWavDataUrl(getTrimmedBuffer());
+  audioAssets[name] = wavUrl;
+  try {
+    const saved = JSON.parse(localStorage.getItem('thonny_sounds') || '{}');
+    saved[name] = wavUrl;
+    localStorage.setItem('thonny_sounds', JSON.stringify(saved));
+  } catch (e) {}
+
+  renderSoundChips();
+  document.getElementById('trimBox').style.display = 'none';
+  document.getElementById('recStatus').textContent = `Сохранён: ${name}`;
+}
+
+function renderSoundChips() {
+  const bar = document.getElementById('assetsBar');
+  document.querySelectorAll('.sound-chip').forEach(el => el.remove());
+  const names = Object.keys(audioAssets);
+  if (names.length > 0) bar.style.display = 'flex';
+  names.forEach(name => {
+    const chip = document.createElement('div');
+    chip.className = 'asset-chip sound-chip';
+    chip.style.background = '#2b2142';
+    chip.style.color = '#d2a8ff';
+    chip.innerHTML = `<span onclick="insertSoundCode('${name}')">🔊 ${name}</span><span class="asset-del" onclick="deleteSound('${name}')">×</span>`;
+    bar.appendChild(chip);
+  });
+}
+
+function insertSoundCode(name) {
+  const ta = document.getElementById('codeArea');
+  const snippet = `tk.play_sound("${name}")`;
+  const start = ta.selectionStart;
+  ta.setRangeText(snippet, start, ta.selectionEnd, 'end');
+  ta.dispatchEvent(new Event('input'));
+  ta.focus();
+}
+
+function deleteSound(name) {
+  delete audioAssets[name];
+  try {
+    const saved = JSON.parse(localStorage.getItem('thonny_sounds') || '{}');
+    delete saved[name];
+    localStorage.setItem('thonny_sounds', JSON.stringify(saved));
+  } catch (e) {}
+  renderSoundChips();
+}
+
+window.playAudioAsset = function(name, loop) {
+  const url = audioAssets[name];
+  if (!url) return;
+  window.stopAudioAsset(name);
+  const a = new Audio(url);
+  a.loop = !!loop;
+  activePlayers[name] = a;
+  a.play().catch(() => {});
+};
+
+window.stopAudioAsset = function(name) {
+  if (name) {
+    if (activePlayers[name]) { activePlayers[name].pause(); activePlayers[name].currentTime = 0; delete activePlayers[name]; }
+  } else {
+    Object.keys(activePlayers).forEach(k => { activePlayers[k].pause(); activePlayers[k].currentTime = 0; delete activePlayers[k]; });
+  }
+};
+
+try {
+  const savedSounds = JSON.parse(localStorage.getItem('thonny_sounds') || '{}');
+  Object.assign(audioAssets, savedSounds);
+  renderSoundChips();
+} catch (e) {}
+
+const origStopCode = window.stopCode;
+if (typeof origStopCode === 'function') {
+  window.stopCode = function(...args) {
+    window.stopAudioAsset();
+    return origStopCode.apply(this, args);
+  };
+}
+ 
 </script>
 </body>
 </html>
