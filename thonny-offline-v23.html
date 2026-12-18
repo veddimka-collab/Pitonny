@@ -1284,11 +1284,21 @@ def _norm_tags(t):
 class PhotoImage:
     def __init__(self, file=""):
         self.file = file
+
 def play_sound(name, loop=False):
-    js.playAudioAsset(name, loop)
+    import js
+    if hasattr(js, 'playAudioAsset'):
+        js.playAudioAsset(str(name), bool(loop))
+    elif hasattr(js, 'playLocalSound'):
+        js.playLocalSound(str(name), bool(loop))
 
 def stop_sound(name=None):
-    js.stopAudioAsset(name)
+    import js
+    if hasattr(js, 'stopAudioAsset'):
+        js.stopAudioAsset(name)
+    elif hasattr(js, 'stopLocalSound'):
+        js.stopLocalSound()
+
         
 class Tk:
 
@@ -1383,8 +1393,8 @@ _tk_mod = types.ModuleType("tkinter")
 _tk_mod.Tk = Tk
 _tk_mod.Canvas = Canvas
 _tk_mod.PhotoImage = PhotoImage
-play_sound=play_sound
-stop_sound=stop_sound
+_tk_mod.play_sound = play_sound
+_tk_mod.stop_sound = stop_sound
 
 sys.modules["tkinter"] = _tk_mod
 sys.modules["Tkinter"] = _tk_mod
