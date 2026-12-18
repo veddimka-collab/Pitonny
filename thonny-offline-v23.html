@@ -1383,6 +1383,9 @@ _tk_mod = types.ModuleType("tkinter")
 _tk_mod.Tk = Tk
 _tk_mod.Canvas = Canvas
 _tk_mod.PhotoImage = PhotoImage
+play_sound=play_sound
+stop_sound=stop_sound
+
 sys.modules["tkinter"] = _tk_mod
 sys.modules["Tkinter"] = _tk_mod
 `;
