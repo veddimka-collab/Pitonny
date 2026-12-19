@@ -1,0 +1,1418 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pixel Mini v2">
+<title>Pixel Mini v2</title>
+<style>
+  :root {
+    --bg: #18181b;
+    --panel: #27272a;
+    --panel-border: #3f3f46;
+    --btn: #3f3f46;
+    --btn-active: #2563eb;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  #app {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    padding: 5px 7px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--panel-border);
+    flex-shrink: 0;
+    overflow-x: auto;
+  }
+
+  .group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  button {
+    background: var(--btn);
+    color: var(--text);
+    border: 1px solid #52525b;
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 32px;
+    white-space: nowrap;
+  }
+
+  button:active {
+    transform: scale(0.96);
+  }
+
+  button.active {
+    background: var(--btn-active);
+    border-color: #60a5fa;
+  }
+
+  button.primary {
+    background: #16a34a;
+    border-color: #4ade80;
+  }
+
+  button.danger {
+    background: #991b1b;
+    border-color: #f87171;
+  }
+
+  .badge {
+    font-size: 12px;
+    font-weight: 700;
+    color: #e4e4e7;
+    padding: 0 3px;
+    white-space: nowrap;
+  }
+
+  /* Панель кадров анимации */
+  .framesbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    background: #1f1f23;
+    border-bottom: 1px solid var(--panel-border);
+    flex-shrink: 0;
+    overflow-x: auto;
+  }
+
+  .frame-list {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    flex: 1;
+    padding: 2px 0;
+  }
+
+  .frame-item {
+    position: relative;
+    width: 42px;
+    height: 42px;
+    border-radius: 6px;
+    border: 2px solid #52525b;
+    background: #2b2b30;
+    flex-shrink: 0;
+    cursor: pointer;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .frame-item.active {
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 1px #60a5fa;
+  }
+
+  .frame-item canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    image-rendering: pixelated;
+  }
+
+  .frame-num {
+    position: absolute;
+    bottom: 1px;
+    right: 3px;
+    font-size: 10px;
+    font-weight: 700;
+    color: #fff;
+    text-shadow: 0 1px 2px #000;
+  }
+
+  /* Рабочая область */
+  #workspace {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background: #111113;
+    touch-action: none;
+  }
+
+  #viewCanvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: block;
+    touch-action: none;
+    image-rendering: pixelated;
+  }
+
+  #resizeOverlay {
+    position: fixed;
+    top: 96px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(37, 99, 235, 0.95);
+    color: #fff;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    pointer-events: none;
+    display: none;
+    z-index: 30;
+  }
+
+  /* Нижняя панель инструментов */
+  .bottombar {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 8px;
+    background: var(--panel);
+    border-top: 1px solid var(--panel-border);
+    flex-shrink: 0;
+  }
+
+  .tools-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow-x: auto;
+    padding-bottom: 1px;
+  }
+
+  .palette-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .swatch {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border: 2px solid #52525b;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .swatch.selected {
+    border-color: #ffffff;
+    transform: scale(1.1);
+  }
+
+  #colorPicker {
+    width: 32px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    background: none;
+    flex-shrink: 0;
+  }
+
+  /* Модальные окна */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.8);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 16px;
+  }
+
+  .modal-backdrop.open {
+    display: flex;
+  }
+
+  .modal {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 14px;
+    padding: 16px;
+    width: 100%;
+    max-width: 360px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .modal h3 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .presets {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+
+  .inputs {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .inputs input {
+    width: 100%;
+    background: #18181b;
+    color: var(--text);
+    border: 1px solid #52525b;
+    border-radius: 8px;
+    padding: 8px;
+    font-size: 16px;
+    text-align: center;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  .preview-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    background: #18181b;
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px solid #3f3f46;
+  }
+
+  .preview-box canvas {
+    max-width: 180px;
+    max-height: 180px;
+    width: 140px;
+    height: 140px;
+    object-fit: contain;
+    image-rendering: pixelated;
+    border: 1px solid #52525b;
+  }
+
+  .hint {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <!-- Верхняя панель -->
+  <div class="topbar">
+    <div class="group">
+      <button id="btnNew">Размер</button>
+      <span class="badge" id="sizeLabel">32×32</span>
+      <button id="btnHandles" class="active" title="Углы">⤢ Углы</button>
+    </div>
+
+    <div class="group">
+      <button id="btnUndo" title="Отмена">↩︎</button>
+      <button id="btnGrid" class="active" title="Сетка">#</button>
+      <button id="btnOnion" title="Калька предыдущего кадра">👻</button>
+      <button id="btnCenter" title="По центру">⌖</button>
+    </div>
+
+    <div class="group">
+      <button id="btnImport" title="Загрузить фото/PNG">📥 Фото</button>
+      <button id="btnClear" class="danger" title="Очистить кадр">Сброс</button>
+      <button id="btnExport" class="primary" title="Сохранить PNG">PNG ↗</button>
+    </div>
+  </div>
+
+  <!-- Панель покадровой анимации -->
+  <div class="framesbar">
+    <button id="btnPlay" title="Запустить анимацию">▶️</button>
+    <button id="btnFps" title="Скорость кадров">6 FPS</button>
+    <div class="frame-list" id="frameList"></div>
+    <button id="btnDupFrame" title="Копировать кадр">⧉</button>
+    <button id="btnAddFrame" class="primary" title="Новый кадр">+ Кадр</button>
+    <button id="btnDelFrame" class="danger" title="Удалить кадр">🗑</button>
+  </div>
+
+  <!-- Рабочая область -->
+  <div id="workspace">
+    <canvas id="viewCanvas"></canvas>
+    <div id="resizeOverlay">32 × 32 px</div>
+  </div>
+
+  <!-- Нижняя панель инструментов -->
+  <div class="bottombar">
+    <div class="tools-row">
+      <button class="tool-btn active" data-tool="pencil">✏️ Кисть</button>
+      <button class="tool-btn" data-tool="line">╱ Линия</button>
+      <button class="tool-btn" data-tool="rect">▭ Квадрат</button>
+      <button class="tool-btn" data-tool="circle">◯ Круг</button>
+      <button class="tool-btn" data-tool="eraser">🧽 Ластик</button>
+      <button class="tool-btn" data-tool="fill">🪣 Заливка</button>
+      <button class="tool-btn" data-tool="picker">💉 Пипетка</button>
+      <button id="btnShapeFill" title="Режим фигуры">Контур</button>
+      <button class="size-btn active" data-size="1">1px</button>
+      <button class="size-btn" data-size="2">2px</button>
+      <button class="size-btn" data-size="3">3px</button>
+    </div>
+
+    <div class="palette-row" id="paletteRow">
+      <input type="color" id="colorPicker" value="#000000" title="Выбрать цвет">
+    </div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" style="display:none">
+
+<!-- Модальное окно выбора размера -->
+<div class="modal-backdrop" id="sizeModal">
+  <div class="modal">
+    <h3>Размер холста (px)</h3>
+    <div class="presets">
+      <button class="preset-btn" data-w="30" data-h="30">30×30</button>
+      <button class="preset-btn" data-w="32" data-h="32">32×32</button>
+      <button class="preset-btn" data-w="64" data-h="64">64×64</button>
+    </div>
+    <div class="inputs">
+      <input type="number" id="inputW" min="1" max="512" value="32" placeholder="Ширина">
+      <span>×</span>
+      <input type="number" id="inputH" min="1" max="512" value="32" placeholder="Высота">
+    </div>
+    <div class="hint">Также можно тянуть синие углы холста пальцем.</div>
+    <div class="group" style="justify-content: flex-end;">
+      <button id="btnCancelModal">Отмена</button>
+      <button id="btnApplySize" class="primary">Создать</button>
+    </div>
+  </div>
+</div>
+
+<!-- Модальное окно сохранения PNG -->
+<div class="modal-backdrop" id="exportModal">
+  <div class="modal">
+    <h3>Сохранение прозрачного PNG</h3>
+    <div class="preview-box">
+      <canvas id="previewCanvas"></canvas>
+      <div id="exportInfo" class="badge">32×32 px • RGBA 32-bit</div>
+    </div>
+    <div class="hint">
+      Сохраняет текущий кадр или общий спрайт-лист в формате <b>PNG с прозрачным фоном (альфа-канал)</b> для Python. Нажмите «Сохранить в Файлы» в меню iOS.
+    </div>
+    <div class="group" style="justify-content: flex-end; flex-wrap: wrap;">
+      <button id="btnCloseExport">Закрыть</button>
+      <button id="btnShareSheet" class="primary" style="display:none">Спрайт-лист ↗</button>
+      <button id="btnShareFrame" class="primary">Текущий кадр ↗</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js?v=7').then(reg => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
+    });
+  }
+
+  document.addEventListener('touchmove', (e) => {
+    if (!e.target.closest('.topbar') && !e.target.closest('.bottombar') && !e.target.closest('.framesbar')) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  const state = {
+    width: 32,
+    height: 32,
+    zoom: 10,
+    panX: 0,
+    panY: 0,
+    showGrid: true,
+    showHandles: true,
+    onionSkin: false,
+    tool: 'pencil',
+    shapeFilled: false,
+    brushSize: 1,
+    color: '#000000',
+    frames: [],
+    currentFrame: 0,
+    isPlaying: false,
+    fps: 6,
+    playTimer: null,
+    undoStack: [],
+    maxUndo: 30
+  };
+
+  const artCanvas = document.createElement('canvas');
+  const artCtx = artCanvas.getContext('2d', { willReadFrequently: true });
+
+  const workspace = document.getElementById('workspace');
+  const viewCanvas = document.getElementById('viewCanvas');
+  const viewCtx = viewCanvas.getContext('2d');
+  const resizeOverlay = document.getElementById('resizeOverlay');
+
+  const sizeLabel = document.getElementById('sizeLabel');
+  const colorPicker = document.getElementById('colorPicker');
+  const paletteRow = document.getElementById('paletteRow');
+  const frameList = document.getElementById('frameList');
+  const fileInput = document.getElementById('fileInput');
+
+  const sizeModal = document.getElementById('sizeModal');
+  const inputW = document.getElementById('inputW');
+  const inputH = document.getElementById('inputH');
+
+  const exportModal = document.getElementById('exportModal');
+  const previewCanvas = document.getElementById('previewCanvas');
+  const exportInfo = document.getElementById('exportInfo');
+  const btnShareSheet = document.getElementById('btnShareSheet');
+
+  const defaultColors = [
+    '#000000', '#ffffff', '#71717a', '#ef4444',
+    '#f97316', '#eab308', '#22c55e', '#06b6d4',
+    '#3b82f6', '#8b5cf6', '#ec4899', '#92400e',
+    '#fca5a5', '#fde047', '#86efac', '#93c5fd'
+  ];
+
+  function buildPalette() {
+    defaultColors.forEach((hex, idx) => {
+      const btn = document.createElement('div');
+      btn.className = 'swatch' + (idx === 0 ? ' selected' : '');
+      btn.style.backgroundColor = hex;
+      btn.dataset.color = hex;
+      btn.addEventListener('click', () => selectColor(hex, btn));
+      paletteRow.appendChild(btn);
+    });
+  }
+
+  function selectColor(hex, swatchEl = null) {
+    state.color = hex;
+    colorPicker.value = hex;
+    document.querySelectorAll('.swatch').forEach(s => s.classList.remove('selected'));
+    if (swatchEl) {
+      swatchEl.classList.add('selected');
+    } else {
+      const match = [...document.querySelectorAll('.swatch')].find(
+        s => s.dataset.color.toLowerCase() === hex.toLowerCase()
+      );
+      if (match) match.classList.add('selected');
+    }
+    if (state.tool === 'eraser' || state.tool === 'picker') {
+      setTool('pencil');
+    }
+  }
+
+  colorPicker.addEventListener('input', (e) => selectColor(e.target.value));
+
+  function fitView() {
+    const rect = workspace.getBoundingClientRect();
+    const pad = 64;
+    const maxW = Math.max(64, rect.width - pad);
+    const maxH = Math.max(64, rect.height - pad);
+    const z = Math.min(maxW / state.width, maxH / state.height);
+    state.zoom = Math.max(3, Math.min(36, Math.floor(z)));
+    state.panX = Math.floor((rect.width - state.width * state.zoom) / 2);
+    state.panY = Math.floor((rect.height - state.height * state.zoom) / 2);
+  }
+
+  function saveCurrentFrame() {
+    state.frames[state.currentFrame] = artCtx.getImageData(0, 0, state.width, state.height);
+  }
+
+  function loadFrame(idx) {
+    state.currentFrame = idx;
+    artCtx.putImageData(state.frames[idx], 0, 0);
+    renderFramesBar();
+    render();
+  }
+
+  function initCanvas(w, h) {
+    stopPlayback();
+    state.width = w;
+    state.height = h;
+    artCanvas.width = w;
+    artCanvas.height = h;
+    artCtx.clearRect(0, 0, w, h);
+    state.frames = [artCtx.getImageData(0, 0, w, h)];
+    state.currentFrame = 0;
+    state.undoStack = [];
+    sizeLabel.textContent = `${w}×${h}`;
+    fitView();
+    renderFramesBar();
+    render();
+  }
+
+  function pushUndo() {
+    saveCurrentFrame();
+    state.undoStack.push({
+      w: state.width,
+      h: state.height,
+      frameIdx: state.currentFrame,
+      frames: state.frames.map(f => new ImageData(new Uint8ClampedArray(f.data), f.width, f.height))
+    });
+    if (state.undoStack.length > state.maxUndo) state.undoStack.shift();
+  }
+
+  function undo() {
+    if (!state.undoStack.length) return;
+    stopPlayback();
+    const snap = state.undoStack.pop();
+    state.width = snap.w;
+    state.height = snap.h;
+    artCanvas.width = snap.w;
+    artCanvas.height = snap.h;
+    state.frames = snap.frames;
+    state.currentFrame = Math.min(snap.frameIdx, state.frames.length - 1);
+    artCtx.putImageData(state.frames[state.currentFrame], 0, 0);
+    sizeLabel.textContent = `${state.width}×${state.height}`;
+    renderFramesBar();
+    render();
+  }
+
+  // Изменение размера всех кадров (при растягивании за углы)
+  function resizeAllFrames(newW, newH, anchorX, anchorY) {
+    newW = Math.max(1, Math.min(512, newW));
+    newH = Math.max(1, Math.min(512, newH));
+    if (newW === state.width && newH === state.height) return;
+
+    saveCurrentFrame();
+    const tmpC = document.createElement('canvas');
+    tmpC.width = state.width;
+    tmpC.height = state.height;
+    const tmpCtx = tmpC.getContext('2d');
+
+    const newC = document.createElement('canvas');
+    newC.width = newW;
+    newC.height = newH;
+    const newCtx = newC.getContext('2d');
+
+    const dx = anchorX === 'right' ? (newW - state.width) : 0;
+    const dy = anchorY === 'bottom' ? (newH - state.height) : 0;
+
+    state.frames = state.frames.map(frameData => {
+      tmpCtx.putImageData(frameData, 0, 0);
+      newCtx.clearRect(0, 0, newW, newH);
+      newCtx.drawImage(tmpC, dx, dy);
+      return newCtx.getImageData(0, 0, newW, newH);
+    });
+
+    state.width = newW;
+    state.height = newH;
+    artCanvas.width = newW;
+    artCanvas.height = newH;
+    artCtx.putImageData(state.frames[state.currentFrame], 0, 0);
+
+    state.panX -= dx * state.zoom;
+    state.panY -= dy * state.zoom;
+    sizeLabel.textContent = `${newW}×${newH}`;
+    renderFramesBar();
+    render();
+  }
+
+  // Миниатюры кадров в верхней ленте
+  function renderFramesBar() {
+    frameList.innerHTML = '';
+    const tmpC = document.createElement('canvas');
+    tmpC.width = state.width;
+    tmpC.height = state.height;
+    const tmpCtx = tmpC.getContext('2d');
+
+    state.frames.forEach((fData, idx) => {
+      const item = document.createElement('div');
+      item.className = 'frame-item' + (idx === state.currentFrame ? ' active' : '');
+      const thumb = document.createElement('canvas');
+      thumb.width = state.width;
+      thumb.height = state.height;
+      tmpCtx.putImageData(fData, 0, 0);
+      thumb.getContext('2d').drawImage(tmpC, 0, 0);
+
+      const num = document.createElement('span');
+      num.className = 'frame-num';
+      num.textContent = idx + 1;
+
+      item.appendChild(thumb);
+      item.appendChild(num);
+      item.addEventListener('click', () => {
+        stopPlayback();
+        saveCurrentFrame();
+        loadFrame(idx);
+      });
+      frameList.appendChild(item);
+    });
+  }
+
+  // Алгоритмы рисования
+  function plotBrush(ctx, cx, cy, erase = false) {
+    const s = state.brushSize;
+    const offset = Math.floor((s - 1) / 2);
+    if (erase) {
+      ctx.clearRect(cx - offset, cy - offset, s, s);
+    } else {
+      ctx.fillStyle = state.color;
+      ctx.fillRect(cx - offset, cy - offset, s, s);
+    }
+  }
+
+  function drawLine(ctx, x0, y0, x1, y1, erase = false) {
+    let dx = Math.abs(x1 - x0);
+    let dy = Math.abs(y1 - y0);
+    let sx = x0 < x1 ? 1 : -1;
+    let sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+    while (true) {
+      plotBrush(ctx, x0, y0, erase);
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x0 += sx; }
+      if (e2 < dx) { err += dx; y0 += sy; }
+    }
+  }
+
+  function drawRectShape(ctx, x0, y0, x1, y1, filled) {
+    const minX = Math.min(x0, x1);
+    const maxX = Math.max(x0, x1);
+    const minY = Math.min(y0, y1);
+    const maxY = Math.max(y0, y1);
+    if (filled) {
+      ctx.fillStyle = state.color;
+      ctx.fillRect(minX, minY, maxX - minX + 1, maxY - minY + 1);
+    } else {
+      drawLine(ctx, minX, minY, maxX, minY, false);
+      drawLine(ctx, minX, maxY, maxX, maxY, false);
+      drawLine(ctx, minX, minY, minX, maxY, false);
+      drawLine(ctx, maxX, minY, maxX, maxY, false);
+    }
+  }
+
+  function drawEllipseShape(ctx, x0, y0, x1, y1, filled) {
+    const minX = Math.min(x0, x1);
+    const maxX = Math.max(x0, x1);
+    const minY = Math.min(y0, y1);
+    const maxY = Math.max(y0, y1);
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const rx = Math.max(0.5, (maxX - minX) / 2);
+    const ry = Math.max(0.5, (maxY - minY) / 2);
+
+    if (filled) {
+      ctx.fillStyle = state.color;
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const nx = (x - cx) / rx;
+          const ny = (y - cy) / ry;
+          if (nx * nx + ny * ny <= 1.05) ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    } else {
+      const steps = Math.max(24, Math.ceil(Math.PI * (rx + ry) * 2));
+      let prevX = null, prevY = null;
+      for (let i = 0; i <= steps; i++) {
+        const angle = (i / steps) * Math.PI * 2;
+        const px = Math.round(cx + Math.cos(angle) * rx);
+        const py = Math.round(cy + Math.sin(angle) * ry);
+        if (prevX !== null) drawLine(ctx, prevX, prevY, px, py, false);
+        prevX = px;
+        prevY = py;
+      }
+    }
+  }
+
+  function floodFill(startX, startY) {
+    const w = state.width;
+    const h = state.height;
+    if (startX < 0 || startY < 0 || startX >= w || startY >= h) return;
+
+    const img = artCtx.getImageData(0, 0, w, h);
+    const data = img.data;
+
+    const tmp = document.createElement('canvas').getContext('2d');
+    tmp.fillStyle = state.color;
+    tmp.fillRect(0, 0, 1, 1);
+    const fillRGBA = tmp.getImageData(0, 0, 1, 1).data;
+
+    const startIdx = (startY * w + startX) * 4;
+    const targetR = data[startIdx];
+    const targetG = data[startIdx + 1];
+    const targetB = data[startIdx + 2];
+    const targetA = data[startIdx + 3];
+
+    if (
+      targetR === fillRGBA[0] &&
+      targetG === fillRGBA[1] &&
+      targetB === fillRGBA[2] &&
+      targetA === fillRGBA[3]
+    ) return;
+
+    const stack = [[startX, startY]];
+    const visited = new Uint8Array(w * h);
+
+    while (stack.length) {
+      const [x, y] = stack.pop();
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      const pos = y * w + x;
+      if (visited[pos]) continue;
+
+      const i = pos * 4;
+      if (
+        data[i] === targetR &&
+        data[i + 1] === targetG &&
+        data[i + 2] === targetB &&
+        data[i + 3] === targetA
+      ) {
+        visited[pos] = 1;
+        data[i] = fillRGBA[0];
+        data[i + 1] = fillRGBA[1];
+        data[i + 2] = fillRGBA[2];
+        data[i + 3] = fillRGBA[3];
+        stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+      }
+    }
+    artCtx.putImageData(img, 0, 0);
+  }
+
+  function pickColor(x, y) {
+    if (x < 0 || y < 0 || x >= state.width || y >= state.height) return;
+    const pixel = artCtx.getImageData(x, y, 1, 1).data;
+    if (pixel[3] === 0) return;
+    const hex = '#' + [pixel[0], pixel[1], pixel[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+    selectColor(hex);
+  }
+
+  // Предпросмотр фигур и угловых ручек
+  let shapeStart = null;
+  let shapeCurrent = null;
+  let activeHandle = null;
+
+  function getHandlesList() {
+    const z = state.zoom;
+    const x0 = state.panX;
+    const y0 = state.panY;
+    const x1 = state.panX + state.width * z;
+    const y1 = state.panY + state.height * z;
+    return [
+      { id: 'tl', x: x0, y: y0, anchorX: 'right', anchorY: 'bottom' },
+      { id: 'tr', x: x1, y: y0, anchorX: 'left',  anchorY: 'bottom' },
+      { id: 'bl', x: x0, y: y1, anchorX: 'right', anchorY: 'top' },
+      { id: 'br', x: x1, y: y1, anchorX: 'left',  anchorY: 'top' }
+    ];
+  }
+
+  function hitTestHandle(sx, sy) {
+    if (!state.showHandles || state.isPlaying) return null;
+    const hitRadius = 24;
+    for (const h of getHandlesList()) {
+      if (Math.hypot(sx - h.x, sy - h.y) <= hitRadius) return h;
+    }
+    return null;
+  }
+
+  const previewLayer = document.createElement('canvas');
+  const previewCtx = previewLayer.getContext('2d');
+  const onionLayer = document.createElement('canvas');
+  const onionCtx = onionLayer.getContext('2d');
+
+  function render() {
+    const rect = workspace.getBoundingClientRect();
+    if (viewCanvas.width !== Math.floor(rect.width) || viewCanvas.height !== Math.floor(rect.height)) {
+      viewCanvas.width = Math.floor(rect.width);
+      viewCanvas.height = Math.floor(rect.height);
+    }
+
+    const w = state.width;
+    const h = state.height;
+    const z = state.zoom;
+    const ox = Math.floor(state.panX);
+    const oy = Math.floor(state.panY);
+
+    viewCtx.clearRect(0, 0, viewCanvas.width, viewCanvas.height);
+    viewCtx.imageSmoothingEnabled = false;
+
+    // Шахматка прозрачности
+    const light = '#3a3a40';
+    const dark = '#2b2b30';
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        viewCtx.fillStyle = (x + y) % 2 === 0 ? light : dark;
+        viewCtx.fillRect(ox + x * z, oy + y * z, z, z);
+      }
+    }
+
+    // Калька предыдущего кадра (Onion Skin)
+    if (state.onionSkin && !state.isPlaying && state.currentFrame > 0) {
+      onionLayer.width = w;
+      onionLayer.height = h;
+      onionCtx.putImageData(state.frames[state.currentFrame - 1], 0, 0);
+      viewCtx.save();
+      viewCtx.globalAlpha = 0.28;
+      viewCtx.drawImage(onionLayer, ox, oy, w * z, h * z);
+      viewCtx.restore();
+    }
+
+    // Текущий кадр
+    viewCtx.drawImage(artCanvas, ox, oy, w * z, h * z);
+
+    // Предпросмотр линии/фигуры
+    if (shapeStart && shapeCurrent) {
+      previewLayer.width = w;
+      previewLayer.height = h;
+      previewCtx.clearRect(0, 0, w, h);
+      if (state.tool === 'line') {
+        drawLine(previewCtx, shapeStart.x, shapeStart.y, shapeCurrent.x, shapeCurrent.y, false);
+      } else if (state.tool === 'rect') {
+        drawRectShape(previewCtx, shapeStart.x, shapeStart.y, shapeCurrent.x, shapeCurrent.y, state.shapeFilled);
+      } else if (state.tool === 'circle') {
+        drawEllipseShape(previewCtx, shapeStart.x, shapeStart.y, shapeCurrent.x, shapeCurrent.y, state.shapeFilled);
+      }
+      viewCtx.drawImage(previewLayer, ox, oy, w * z, h * z);
+    }
+
+    // Пиксельная сетка
+    if (state.showGrid && z >= 5 && !state.isPlaying) {
+      viewCtx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      viewCtx.lineWidth = 1;
+      viewCtx.beginPath();
+      for (let x = 1; x < w; x++) {
+        const px = ox + Math.floor(x * z) + 0.5;
+        viewCtx.moveTo(px, oy);
+        viewCtx.lineTo(px, oy + h * z);
+      }
+      for (let y = 1; y < h; y++) {
+        const py = oy + Math.floor(y * z) + 0.5;
+        viewCtx.moveTo(ox, py);
+        viewCtx.lineTo(ox + w * z, py);
+      }
+      viewCtx.stroke();
+    }
+
+    // Рамка холста
+    viewCtx.strokeStyle = state.showHandles ? '#3b82f6' : '#71717a';
+    viewCtx.lineWidth = state.showHandles ? 2 : 1.5;
+    viewCtx.strokeRect(ox - 0.5, oy - 0.5, w * z + 1, h * z + 1);
+
+    // Синие угловые маркеры размера
+    if (state.showHandles && !state.isPlaying) {
+      for (const handle of getHandlesList()) {
+        viewCtx.beginPath();
+        viewCtx.arc(handle.x, handle.y, 11, 0, Math.PI * 2);
+        viewCtx.fillStyle = activeHandle && activeHandle.id === handle.id ? '#22c55e' : '#2563eb';
+        viewCtx.fill();
+        viewCtx.lineWidth = 2.5;
+        viewCtx.strokeStyle = '#ffffff';
+        viewCtx.stroke();
+      }
+    }
+  }
+
+  function screenToWorkspace(clientX, clientY) {
+    const rect = workspace.getBoundingClientRect();
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
+  function workspaceToPixel(sx, sy) {
+    return {
+      x: Math.floor((sx - state.panX) / state.zoom),
+      y: Math.floor((sy - state.panY) / state.zoom)
+    };
+  }
+
+  // Жесты: рисование 1 пальцем + зум и панорамирование 2 пальцами на iPhone
+  let isDrawing = false;
+  let lastPx = null;
+  let lastPy = null;
+  let isPinching = false;
+  let pinchStartDist = 0;
+  let pinchStartZoom = 10;
+  let pinchWorldX = 0;
+  let pinchWorldY = 0;
+
+  function beginSingleTouch(sx, sy) {
+    if (state.isPlaying) return;
+
+    const handle = hitTestHandle(sx, sy);
+    if (handle) {
+      pushUndo();
+      activeHandle = handle;
+      resizeOverlay.textContent = `${state.width} × ${state.height} px`;
+      resizeOverlay.style.display = 'block';
+      render();
+      return;
+    }
+
+    const { x, y } = workspaceToPixel(sx, sy);
+    if (x < 0 || y < 0 || x >= state.width || y >= state.height) return;
+
+    if (state.tool === 'picker') {
+      pickColor(x, y);
+      return;
+    }
+
+    pushUndo();
+
+    if (state.tool === 'fill') {
+      floodFill(x, y);
+      saveCurrentFrame();
+      renderFramesBar();
+      render();
+      return;
+    }
+
+    if (state.tool === 'line' || state.tool === 'rect' || state.tool === 'circle') {
+      shapeStart = { x, y };
+      shapeCurrent = { x, y };
+      render();
+      return;
+    }
+
+    isDrawing = true;
+    lastPx = x;
+    lastPy = y;
+    plotBrush(artCtx, x, y, state.tool === 'eraser');
+    render();
+  }
+
+  function moveSingleTouch(sx, sy) {
+    if (activeHandle) {
+      let newW = state.width;
+      let newH = state.height;
+      if (activeHandle.anchorX === 'left') {
+        newW = Math.round((sx - state.panX) / state.zoom);
+      } else {
+        const rightEdge = state.panX + state.width * state.zoom;
+        newW = Math.round((rightEdge - sx) / state.zoom);
+      }
+      if (activeHandle.anchorY === 'top') {
+        newH = Math.round((sy - state.panY) / state.zoom);
+      } else {
+        const bottomEdge = state.panY + state.height * state.zoom;
+        newH = Math.round((bottomEdge - sy) / state.zoom);
+      }
+      newW = Math.max(1, Math.min(512, newW));
+      newH = Math.max(1, Math.min(512, newH));
+      resizeOverlay.textContent = `${newW} × ${newH} px`;
+      resizeAllFrames(newW, newH, activeHandle.anchorX, activeHandle.anchorY);
+      return;
+    }
+
+    if (shapeStart) {
+      shapeCurrent = workspaceToPixel(sx, sy);
+      render();
+      return;
+    }
+
+    if (isDrawing) {
+      const { x, y } = workspaceToPixel(sx, sy);
+      drawLine(artCtx, lastPx, lastPy, x, y, state.tool === 'eraser');
+      lastPx = x;
+      lastPy = y;
+      render();
+    }
+  }
+
+  function endAllTouches() {
+    if (activeHandle) {
+      activeHandle = null;
+      resizeOverlay.style.display = 'none';
+      render();
+    }
+    if (shapeStart && shapeCurrent) {
+      if (state.tool === 'line') {
+        drawLine(artCtx, shapeStart.x, shapeStart.y, shapeCurrent.x, shapeCurrent.y, false);
+      } else if (state.tool === 'rect') {
+        drawRectShape(artCtx, shapeStart.x, shapeStart.y, shapeCurrent.x, shapeCurrent.y, state.shapeFilled);
+      } else if (state.tool === 'circle') {
+        drawEllipseShape(artCtx, shapeStart.x, shapeStart.y, shapeCurrent.x, shapeCurrent.y, state.shapeFilled);
+      }
+      shapeStart = null;
+      shapeCurrent = null;
+      saveCurrentFrame();
+      renderFramesBar();
+      render();
+    }
+    if (isDrawing) {
+      isDrawing = false;
+      saveCurrentFrame();
+      renderFramesBar();
+    }
+    isPinching = false;
+  }
+
+  // Нативный мультитач для iOS Safari (гарантированный зум и сдвиг двумя пальцами)
+  viewCanvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (e.touches.length === 1) {
+      const p = screenToWorkspace(e.touches[0].clientX, e.touches[0].clientY);
+      beginSingleTouch(p.x, p.y);
+    } else if (e.touches.length >= 2) {
+      if (isDrawing || shapeStart || activeHandle) {
+        isDrawing = false;
+        shapeStart = null;
+        shapeCurrent = null;
+        activeHandle = null;
+        resizeOverlay.style.display = 'none';
+        undo();
+      }
+      isPinching = true;
+      const p1 = screenToWorkspace(e.touches[0].clientX, e.touches[0].clientY);
+      const p2 = screenToWorkspace(e.touches[1].clientX, e.touches[1].clientY);
+      pinchStartDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      pinchStartZoom = state.zoom;
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      pinchWorldX = (midX - state.panX) / state.zoom;
+      pinchWorldY = (midY - state.panY) / state.zoom;
+    }
+  }, { passive: false });
+
+  viewCanvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    if (isPinching && e.touches.length >= 2) {
+      const p1 = screenToWorkspace(e.touches[0].clientX, e.touches[0].clientY);
+      const p2 = screenToWorkspace(e.touches[1].clientX, e.touches[1].clientY);
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const newZoom = Math.max(2, Math.min(64, pinchStartZoom * (dist / pinchStartDist)));
+      state.zoom = newZoom;
+      state.panX = midX - pinchWorldX * newZoom;
+      state.panY = midY - pinchWorldY * newZoom;
+      render();
+    } else if (!isPinching && e.touches.length === 1) {
+      const p = screenToWorkspace(e.touches[0].clientX, e.touches[0].clientY);
+      moveSingleTouch(p.x, p.y);
+    }
+  }, { passive: false });
+
+  viewCanvas.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    if (e.touches.length === 0) endAllTouches();
+  }, { passive: false });
+
+  viewCanvas.addEventListener('touchcancel', endAllTouches);
+
+  // Поддержка мыши для ПК
+  let mouseDown = false;
+  viewCanvas.addEventListener('mousedown', (e) => {
+    mouseDown = true;
+    const p = screenToWorkspace(e.clientX, e.clientY);
+    beginSingleTouch(p.x, p.y);
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!mouseDown) return;
+    const p = screenToWorkspace(e.clientX, e.clientY);
+    moveSingleTouch(p.x, p.y);
+  });
+  window.addEventListener('mouseup', () => {
+    if (mouseDown) {
+      mouseDown = false;
+      endAllTouches();
+    }
+  });
+  viewCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const p = screenToWorkspace(e.clientX, e.clientY);
+    const wx = (p.x - state.panX) / state.zoom;
+    const wy = (p.y - state.panY) / state.zoom;
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    state.zoom = Math.max(2, Math.min(64, state.zoom * factor));
+    state.panX = p.x - wx * state.zoom;
+    state.panY = p.y - wy * state.zoom;
+    render();
+  }, { passive: false });
+
+  // Управление анимацией
+  function stopPlayback() {
+    if (state.isPlaying) {
+      state.isPlaying = false;
+      clearInterval(state.playTimer);
+      document.getElementById('btnPlay').textContent = '▶️';
+      render();
+    }
+  }
+
+  document.getElementById('btnPlay').addEventListener('click', () => {
+    if (state.isPlaying) {
+      stopPlayback();
+      return;
+    }
+    if (state.frames.length < 2) return;
+    saveCurrentFrame();
+    state.isPlaying = true;
+    document.getElementById('btnPlay').textContent = '⏸';
+    let idx = state.currentFrame;
+    state.playTimer = setInterval(() => {
+      idx = (idx + 1) % state.frames.length;
+      state.currentFrame = idx;
+      artCtx.putImageData(state.frames[idx], 0, 0);
+      renderFramesBar();
+      render();
+    }, Math.round(1000 / state.fps));
+  });
+
+  const fpsOptions = [4, 6, 8, 12];
+  document.getElementById('btnFps').addEventListener('click', (e) => {
+    const nextIdx = (fpsOptions.indexOf(state.fps) + 1) % fpsOptions.length;
+    state.fps = fpsOptions[nextIdx];
+    e.currentTarget.textContent = `${state.fps} FPS`;
+    if (state.isPlaying) {
+      stopPlayback();
+      document.getElementById('btnPlay').click();
+    }
+  });
+
+  document.getElementById('btnAddFrame').addEventListener('click', () => {
+    stopPlayback();
+    pushUndo();
+    const blank = artCtx.createImageData(state.width, state.height);
+    state.frames.splice(state.currentFrame + 1, 0, blank);
+    loadFrame(state.currentFrame + 1);
+  });
+
+  document.getElementById('btnDupFrame').addEventListener('click', () => {
+    stopPlayback();
+    pushUndo();
+    const cur = state.frames[state.currentFrame];
+    const copy = new ImageData(new Uint8ClampedArray(cur.data), cur.width, cur.height);
+    state.frames.splice(state.currentFrame + 1, 0, copy);
+    loadFrame(state.currentFrame + 1);
+  });
+
+  document.getElementById('btnDelFrame').addEventListener('click', () => {
+    if (state.frames.length <= 1) return;
+    stopPlayback();
+    pushUndo();
+    state.frames.splice(state.currentFrame, 1);
+    const nextIdx = Math.min(state.currentFrame, state.frames.length - 1);
+    loadFrame(nextIdx);
+  });
+
+  // Импорт фото/PNG с автоматической подгонкой точно под текущий размер холста
+  document.getElementById('btnImport').addEventListener('click', () => {
+    stopPlayback();
+    fileInput.value = '';
+    fileInput.click();
+  });
+
+  fileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        pushUndo();
+        artCtx.clearRect(0, 0, state.width, state.height);
+        artCtx.imageSmoothingEnabled = false;
+        // Рисуем загруженное изображение строго в размеры текущего холста (state.width × state.height)
+        artCtx.drawImage(img, 0, 0, state.width, state.height);
+        saveCurrentFrame();
+        renderFramesBar();
+        render();
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  // Кнопки инструментов и верхней панели
+  function setTool(toolName) {
+    state.tool = toolName;
+    document.querySelectorAll('.tool-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.tool === toolName);
+    });
+  }
+
+  document.querySelectorAll('.tool-btn').forEach(btn => {
+    btn.addEventListener('click', () => setTool(btn.dataset.tool));
+  });
+
+  document.getElementById('btnShapeFill').addEventListener('click', (e) => {
+    state.shapeFilled = !state.shapeFilled;
+    e.currentTarget.textContent = state.shapeFilled ? 'Залита' : 'Контур';
+    e.currentTarget.classList.toggle('active', state.shapeFilled);
+  });
+
+  document.querySelectorAll('.size-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.brushSize = Number(btn.dataset.size);
+      document.querySelectorAll('.size-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    });
+  });
+
+  document.getElementById('btnUndo').addEventListener('click', undo);
+
+  document.getElementById('btnGrid').addEventListener('click', (e) => {
+    state.showGrid = !state.showGrid;
+    e.currentTarget.classList.toggle('active', state.showGrid);
+    render();
+  });
+
+  document.getElementById('btnOnion').addEventListener('click', (e) => {
+    state.onionSkin = !state.onionSkin;
+    e.currentTarget.classList.toggle('active', state.onionSkin);
+    render();
+  });
+
+  document.getElementById('btnHandles').addEventListener('click', (e) => {
+    state.showHandles = !state.showHandles;
+    e.currentTarget.classList.toggle('active', state.showHandles);
+    render();
+  });
+
+  document.getElementById('btnCenter').addEventListener('click', () => {
+    fitView();
+    render();
+  });
+
+  document.getElementById('btnClear').addEventListener('click', () => {
+    stopPlayback();
+    pushUndo();
+    artCtx.clearRect(0, 0, state.width, state.height);
+    saveCurrentFrame();
+    renderFramesBar();
+    render();
+  });
+
+  document.getElementById('btnNew').addEventListener('click', () => {
+    inputW.value = state.width;
+    inputH.value = state.height;
+    sizeModal.classList.add('open');
+  });
+
+  document.getElementById('btnCancelModal').addEventListener('click', () => {
+    sizeModal.classList.remove('open');
+  });
+
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      inputW.value = btn.dataset.w;
+      inputH.value = btn.dataset.h;
+    });
+  });
+
+  document.getElementById('btnApplySize').addEventListener('click', () => {
+    const w = Math.max(1, Math.min(512, parseInt(inputW.value, 10) || 32));
+    const h = Math.max(1, Math.min(512, parseInt(inputH.value, 10) || 32));
+    initCanvas(w, h);
+    sizeModal.classList.remove('open');
+  });
+
+  // Экспорт прозрачного 32-битного RGBA PNG (текущий кадр или горизонтальный спрайт-лист)
+  function shareCanvasAsPng(sourceCanvas, fileName) {
+    sourceCanvas.toBlob(async (blob) => {
+      if (!blob) return;
+      const file = new File([blob], fileName, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: fileName });
+          return;
+        } catch (err) {
+          if (err.name === 'AbortError') return;
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, 'image/png');
+  }
+
+  document.getElementById('btnExport').addEventListener('click', () => {
+    stopPlayback();
+    saveCurrentFrame();
+    const w = state.width;
+    const h = state.height;
+    const scale = Math.max(1, Math.floor(140 / Math.max(w, h)));
+    previewCanvas.width = w * scale;
+    previewCanvas.height = h * scale;
+    const pCtx = previewCanvas.getContext('2d');
+    pCtx.imageSmoothingEnabled = false;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        pCtx.fillStyle = (x + y) % 2 === 0 ? '#52525b' : '#27272a';
+        pCtx.fillRect(x * scale, y * scale, scale, scale);
+      }
+    }
+    pCtx.drawImage(artCanvas, 0, 0, w * scale, h * scale);
+
+    exportInfo.textContent = `${w}×${h} px • RGBA PNG (прозрачный)`;
+    btnShareSheet.style.display = state.frames.length > 1 ? 'inline-flex' : 'none';
+    exportModal.classList.add('open');
+  });
+
+  document.getElementById('btnCloseExport').addEventListener('click', () => {
+    exportModal.classList.remove('open');
+  });
+
+  document.getElementById('btnShareFrame').addEventListener('click', () => {
+    const fileName = `sprite_f${state.currentFrame + 1}_${state.width}x${state.height}.png`;
+    shareCanvasAsPng(artCanvas, fileName);
+  });
+
+  document.getElementById('btnShareSheet').addEventListener('click', () => {
+    const count = state.frames.length;
+    const sheet = document.createElement('canvas');
+    sheet.width = state.width * count;
+    sheet.height = state.height;
+    const sCtx = sheet.getContext('2d');
+    state.frames.forEach((fData, i) => {
+      sCtx.putImageData(fData, i * state.width, 0);
+    });
+    const fileName = `spritesheet_${count}frames_${sheet.width}x${sheet.height}.png`;
+    shareCanvasAsPng(sheet, fileName);
+  });
+
+  window.addEventListener('resize', render);
+
+  buildPalette();
+  initCanvas(32, 32);
+})();
+</script>
+</body>
+</html>
