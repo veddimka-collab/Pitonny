@@ -170,6 +170,25 @@
     color: #fff;
     text-shadow: 0 1px 2px #000;
   }
+    .onion-box {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: #27272a;
+    border-bottom: 1px solid #3f3f46;
+    font-size: 12px;
+    color: #e4e4e7;
+    flex-shrink: 0;
+  }
+  .onion-box.open {
+    display: flex;
+  }
+  .onion-box input {
+    width: 120px;
+    accent-color: #3b82f6;
+  }
+
 
   /* Рабочая область */
   #workspace {
@@ -365,6 +384,11 @@
       <button id="btnExport" class="primary" title="Сохранить PNG">PNG ↗</button>
     </div>
   </div>
+  <div class="onion-box" id="onionBox">
+    <span>Прозрачность кальки (👻):</span>
+    <input type="range" id="onionRange" min="10" max="90" value="35">
+    <span id="onionVal" class="badge">35%</span>
+  </div>
 
   <!-- Панель покадровой анимации -->
   <div class="framesbar">
@@ -435,6 +459,11 @@
     <div class="preview-box">
       <canvas id="previewCanvas"></canvas>
       <div id="exportInfo" class="badge">32×32 px • RGBA 32-bit</div>
+          <div class="inputs">
+      <input type="text" id="exportNameInput" placeholder="Имя файла (без .png)" autocomplete="off" autocapitalize="off">
+      <span class="badge">.png</span>
+    </div>
+
     </div>
     <div class="hint">
       Сохраняет текущий кадр или общий спрайт-лист в формате <b>PNG с прозрачным фоном (альфа-канал)</b> для Python. Нажмите «Сохранить в Файлы» в меню iOS.
@@ -472,6 +501,8 @@
     showGrid: true,
     showHandles: true,
     onionSkin: false,
+    onionOpacity: 0.35,
+
     tool: 'pencil',
     shapeFilled: false,
     brushSize: 1,
@@ -884,7 +915,8 @@
       onionLayer.height = h;
       onionCtx.putImageData(state.frames[state.currentFrame - 1], 0, 0);
       viewCtx.save();
-      viewCtx.globalAlpha = 0.28;
+      viewCtx.globalAlpha = state.onionOpacity;
+
       viewCtx.drawImage(onionLayer, ox, oy, w * z, h * z);
       viewCtx.restore();
     }
@@ -1239,16 +1271,39 @@
     const reader = new FileReader();
     reader.onload = (ev) => {
       const img = new Image();
-      img.onload = () => {
+            img.onload = () => {
         pushUndo();
         artCtx.clearRect(0, 0, state.width, state.height);
-        artCtx.imageSmoothingEnabled = false;
-        // Рисуем загруженное изображение строго в размеры текущего холста (state.width × state.height)
-        artCtx.drawImage(img, 0, 0, state.width, state.height);
-        saveCurrentFrame();
+
+        const srcC = document.createElement('canvas');
+        srcC.width = img.width;
+        srcC.height = img.height;
+        const srcCtx = srcC.getContext('2d', { willReadFrequently: true });
+        srcCtx.drawImage(img, 0, 0);
+        const srcData = srcCtx.getImageData(0, 0, img.width, img.height).data;
+
+        const dstImg = artCtx.createImageData(state.width, state.height);
+        const dstData = dstImg.data;
+
+        for (let y = 0; y < state.height; y++) {
+          const sy = Math.min(img.height - 1, Math.floor((y + 0.5) * img.height / state.height));
+          for (let x = 0; x < state.width; x++) {
+            const sx = Math.min(img.width - 1, Math.floor((x + 0.5) * img.width / state.width));
+            const sIdx = (sy * img.width + sx) * 4;
+            const dIdx = (y * state.width + x) * 4;
+            dstData[dIdx] = srcData[sIdx];
+            dstData[dIdx + 1] = srcData[sIdx + 1];
+            dstData[dIdx + 2] = srcData[sIdx + 2];
+            dstData[dIdx + 3] = srcData[sIdx + 3];
+          }
+        }
+
+        artCtx.putImageData(dstImg, 0, 0);
+        state.frames[state.currentFrame] = artCtx.getImageData(0, 0, state.width, state.height);
         renderFramesBar();
         render();
       };
+
       img.src = ev.target.result;
     };
     reader.readAsDataURL(file);
@@ -1288,11 +1343,24 @@
     render();
   });
 
+    const onionBox = document.getElementById('onionBox');
+  const onionRange = document.getElementById('onionRange');
+  const onionVal = document.getElementById('onionVal');
+
   document.getElementById('btnOnion').addEventListener('click', (e) => {
     state.onionSkin = !state.onionSkin;
     e.currentTarget.classList.toggle('active', state.onionSkin);
+    onionBox.classList.toggle('open', state.onionSkin);
     render();
   });
+
+  onionRange.addEventListener('input', (e) => {
+    const val = Number(e.target.value);
+    onionVal.textContent = `${val}%`;
+    state.onionOpacity = val / 100;
+    render();
+  });
+
 
   document.getElementById('btnHandles').addEventListener('click', (e) => {
     state.showHandles = !state.showHandles;
@@ -1383,6 +1451,8 @@
 
     exportInfo.textContent = `${w}×${h} px • RGBA PNG (прозрачный)`;
     btnShareSheet.style.display = state.frames.length > 1 ? 'inline-flex' : 'none';
+    document.getElementById('exportNameInput').value = `sprite_${state.width}x${state.height}`;
+
     exportModal.classList.add('open');
   });
 
@@ -1391,23 +1461,29 @@
   });
 
   document.getElementById('btnShareFrame').addEventListener('click', () => {
-    const fileName = `sprite_f${state.currentFrame + 1}_${state.width}x${state.height}.png`;
+    const rawName = (document.getElementById('exportNameInput').value || '').trim().replace(/\.png$/i, '');
+    const fileName = `${rawName || `sprite_f${state.currentFrame + 1}_${state.width}x${state.height}`}.png`;
     shareCanvasAsPng(artCanvas, fileName);
   });
-
-  document.getElementById('btnShareSheet').addEventListener('click', () => {
+   document.getElementById('btnShareSheet').addEventListener('click', () => {
     const count = state.frames.length;
     const sheet = document.createElement('canvas');
     sheet.width = state.width * count;
     sheet.height = state.height;
     const sCtx = sheet.getContext('2d');
-    state.frames.forEach((fData, i) => {
-      sCtx.putImageData(fData, i * state.width, 0);
+    const tmpC = document.createElement('canvas');
+    tmpC.width = state.width;
+    tmpC.height = state.height;
+    const tmpCtx = tmpC.getContext('2d');
+
+    state.frames.forEach((imgData, i) => {
+      tmpCtx.putImageData(imgData, 0, 0);
+      sCtx.drawImage(tmpC, i * state.width, 0);
     });
-    const fileName = `spritesheet_${count}frames_${sheet.width}x${sheet.height}.png`;
+    const rawName = (document.getElementById('exportNameInput').value || '').trim().replace(/\.png$/i, '');
+    const fileName = `${rawName ? rawName + '_sheet' : `spritesheet_${count}frames_${sheet.width}x${sheet.height}`}.png`;
     shareCanvasAsPng(sheet, fileName);
   });
-
   window.addEventListener('resize', render);
 
   buildPalette();
