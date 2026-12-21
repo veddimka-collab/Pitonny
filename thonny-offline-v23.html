@@ -1130,9 +1130,12 @@ window._tkEngine = {
         const [x, y] = o.coords;
         const img = imagesStore[o.file];
         if (img && img.complete) {
-          ctx.drawImage(img, x - img.width / 2, y - img.height / 2);
+          const w = o.imgWidth || (img.width * (o.scaleX || 1));
+          const h = o.imgHeight || (img.height * (o.scaleY || 1));
+          ctx.drawImage(img, x - w / 2, y - h / 2, w, h);
         }
       }
+
       ctx.restore();
     }
   }
@@ -1288,8 +1291,18 @@ def _norm_tags(t):
     return list(t)
 
 class PhotoImage:
-    def __init__(self, file=""):
+    def __init__(self, file="", width=None, height=None, scale_x=1.0, scale_y=1.0):
         self.file = file
+        self.width = width
+        self.height = height
+        self.scale_x = scale_x
+        self.scale_y = scale_y
+    def zoom(self, x, y=None):
+        if y is None: y = x
+        return PhotoImage(self.file, self.width, self.height, self.scale_x * x, self.scale_y * y)
+    def subsample(self, x, y=None):
+        if y is None: y = x
+        return PhotoImage(self.file, self.width, self.height, self.scale_x / x, self.scale_y / y)
 
 def play_sound(name, loop=False):
     import js
@@ -1353,11 +1366,20 @@ class Canvas:
         }
         if "fill" in kw: obj["fill"] = kw["fill"]
         if "outline" in kw: obj["outline"] = kw["outline"]
-        if "width" in kw: obj["width"] = float(kw["width"])
+        if "width" in kw and shape_type != "image": obj["width"] = float(kw["width"])
         if "text" in kw: obj["text"] = str(kw["text"])
         if "font" in kw: obj["font"] = str(kw["font"])
         if "image" in kw and hasattr(kw["image"], "file"):
-            obj["file"] = kw["image"].file
+            im = kw["image"]
+            obj["file"] = im.file
+            if im.width is not None: obj["imgWidth"] = float(im.width)
+            if im.height is not None: obj["imgHeight"] = float(im.height)
+            obj["scaleX"] = float(im.scale_x)
+            obj["scaleY"] = float(im.scale_y)
+        if "width" in kw and shape_type == "image":
+            obj["imgWidth"] = float(kw["width"])
+        if "height" in kw and shape_type == "image":
+            obj["imgHeight"] = float(kw["height"])
         return js._tkEngine.addObj(to_js(obj, dict_converter=js.Object.fromEntries))
     def create_rectangle(self, *args, **kw):
         if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
@@ -1381,9 +1403,18 @@ class Canvas:
         if len(args) == 1 and isinstance(args[0], (list, tuple)): args = args[0]
         res = js._tkEngine.coords(target, to_js(list(args)) if args else None)
         return list(res)
+    def find_withtag(self, target):
+        return [o.id for o in js._tkEngine.find(target)]
     def itemconfig(self, target, **kw):
         if "tags" in kw:
             kw["tags"] = _norm_tags(kw["tags"])
+        if "image" in kw and hasattr(kw["image"], "file"):
+            im = kw.pop("image")
+            kw["file"] = im.file
+            kw["imgWidth"] = float(im.width) if im.width is not None else None
+            kw["imgHeight"] = float(im.height) if im.height is not None else None
+            kw["scaleX"] = float(im.scale_x)
+            kw["scaleY"] = float(im.scale_y)
         js._tkEngine.itemconfig(target, to_js(kw, dict_converter=js.Object.fromEntries))
     itemconfigure = itemconfig
     def delete(self, target):
