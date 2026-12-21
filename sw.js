@@ -1,13 +1,8 @@
-const CACHE_NAME = 'thonny-mini-v23-2';
+const CACHE_NAME = 'thonny-mini-v23-3';
 
 const ASSETS = [
   './',
-  './thonny-offline-v23.html',
-  'https://jsdelivr.net',
-  'https://jsdelivr.net',
-  'https://jsdelivr.net',
-  'https://jsdelivr.net',
-  'https://jsdelivr.net'
+  './thonny-offline-v23.html'
 ];
 
 self.addEventListener('install', (e) => {
@@ -27,7 +22,17 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
   e.respondWith(
-    caches.match(e.request).then((cached) => cached || fetch(e.request))
+    caches.match(e.request).then((cached) => {
+      if (cached) return cached;
+      return fetch(e.request).then((response) => {
+        if (response && (response.status === 200 || response.type === 'opaque')) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(e.request, clone));
+        }
+        return response;
+      });
+    })
   );
 });
