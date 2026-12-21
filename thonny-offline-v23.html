@@ -240,6 +240,8 @@
   <button id="stopBtn" type="button">■ Стоп</button>
   <button id="photoBtn" type="button">+ Фото</button>
   <button id="recToggleBtn" style="background:#8957e5" onclick="toggleAudioStudio()">🎙 Звук</button>
+  <button id="videoBtn" type="button" style="background:#d97706" onclick="toggleVideoExport()">🎬 Видео</button>
+
   <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="handleImageUpload(event)">
   <button id="savePyBtn" type="button">💾 .py</button>
   <button id="clearBtn" type="button">Очистить</button>
@@ -256,6 +258,8 @@
   <div id="audioStudio" style="display:none; background:#1c1926; border-bottom:1px solid #333; padding:8px; flex-direction:column; gap:6px; flex-shrink:0;">
   <div style="display:flex; gap:6px; align-items:center;">
     <button id="recBtn" style="background:#da3633; padding:6px 10px;" onclick="toggleRecord()">⏺ Запись</button>
+    <button id="syncRecBtn" style="background:#2ea043; padding:6px 10px;" onclick="toggleSyncRecord()">🎬 Озвучка</button>
+
     <button style="background:#30363d; padding:6px 10px;" onclick="document.getElementById('audioFileInput').click()">📂 Файл</button>
     <input type="file" id="audioFileInput" accept="audio/*" style="display:none" onchange="handleAudioFile(event)">
     <span id="recStatus" style="font-size:12px; color:#c9d1d9; margin-left:4px;">Готов к записи</span>
@@ -1723,6 +1727,162 @@ if (typeof origStopCode === 'function') {
     return origStopCode.apply(this, args);
   };
 }
+// === ЭКСПОРТ ВИДЕО СО ЗВУКОМ И СИНХРОННАЯ ОЗВУЧКА ===
+let appAudioCtx = null;
+let appAudioDest = null;
+let videoMediaRec = null;
+let videoChunks = [];
+let isSyncRecording = false;
+
+function getAudioRouting() {
+  if (!appAudioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      appAudioCtx = new Ctx();
+      appAudioDest = appAudioCtx.createMediaStreamDestination();
+    }
+  }
+  if (appAudioCtx && appAudioCtx.state === 'suspended') {
+    appAudioCtx.resume().catch(() => {});
+  }
+  return { ctx: appAudioCtx, dest: appAudioDest };
+}
+
+// Переключаем playAudioAsset на маршрутизацию через AudioContext, чтобы звук писался и в динамики, и в видео
+window.playAudioAsset = function(name, loop) {
+  const url = audioAssets[name];
+  if (!url) return;
+  window.stopAudioAsset(name);
+  const a = new Audio(url);
+  a.loop = !!loop;
+  try {
+    const { ctx, dest } = getAudioRouting();
+    if (ctx && dest) {
+      const src = ctx.createMediaElementSource(a);
+      src.connect(ctx.destination);
+      src.connect(dest);
+    }
+  } catch (e) {}
+  activePlayers[name] = a;
+  a.play().catch(() => {});
+};
+
+// Синхронная запись с микрофона + мгновенный старт анимации
+async function toggleSyncRecord() {
+  const btn = document.getElementById('syncRecBtn');
+  const st = document.getElementById('recStatus');
+  if (!mediaRec || mediaRec.state === 'inactive') {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recChunks = [];
+      isSyncRecording = true;
+      mediaRec = new MediaRecorder(stream);
+      mediaRec.ondataavailable = e => { if (e.data.size > 0) recChunks.push(e.data); };
+      mediaRec.onstart = () => {
+        // Запускаем анимацию ровно в момент старта записи микрофона
+        if (typeof runCode === 'function') runCode();
+      };
+      mediaRec.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        isSyncRecording = false;
+        const blob = new Blob(recChunks, { type: mediaRec.mimeType || 'audio/webm' });
+        await loadAudioBlob(blob);
+      };
+      mediaRec.start();
+      btn.textContent = '⏹ Стоп озвучки';
+      btn.style.background = '#1f6feb';
+      st.textContent = 'Синхронная запись...';
+    } catch (e) {
+      isSyncRecording = false;
+      st.textContent = 'Нет доступа к микрофону';
+    }
+  } else {
+    mediaRec.stop();
+    btn.textContent = '🎬 Озвучка';
+    btn.style.background = '#2ea043';
+    st.textContent = 'Обработка...';
+    if (typeof origStopCode === 'function') origStopCode();
+  }
+}
+
+// Запись холста и звука в видеофайл
+function toggleVideoExport() {
+  const btn = document.getElementById('videoBtn');
+  if (!videoMediaRec || videoMediaRec.state === 'inactive') {
+    const canvas = document.getElementById('tkCanvas');
+    if (!canvas || !canvas.captureStream) {
+      alert('Запись видео не поддерживается в этом браузере');
+      return;
+    }
+    const { dest } = getAudioRouting();
+    const canvasStream = canvas.captureStream(30);
+    const tracks = [...canvasStream.getVideoTracks()];
+    if (dest && dest.stream) {
+      tracks.push(...dest.stream.getAudioTracks());
+    }
+    const combinedStream = new MediaStream(tracks);
+
+    const mimeCandidates = [
+      'video/mp4;codecs=avc1,mp4a.40.2',
+      'video/mp4',
+      'video/webm;codecs=vp9,opus',
+      'video/webm'
+    ];
+    const mimeType = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
+
+    videoChunks = [];
+    videoMediaRec = mimeType ? new MediaRecorder(combinedStream, { mimeType }) : new MediaRecorder(combinedStream);
+
+    videoMediaRec.ondataavailable = e => {
+      if (e.data && e.data.size > 0) videoChunks.push(e.data);
+    };
+
+    videoMediaRec.onstop = () => {
+      const finalType = videoMediaRec.mimeType || mimeType || 'video/mp4';
+      const ext = finalType.includes('webm') ? 'webm' : 'mp4';
+      const blob = new Blob(videoChunks, { type: finalType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `animation.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      btn.textContent = '🎬 Видео';
+      btn.style.background = '#d97706';
+    };
+
+    videoMediaRec.start(200);
+    btn.textContent = '⏹ Стоп видео';
+    btn.style.background = '#da3633';
+
+    // Запускаем анимацию одновременно со стартом записи видео
+    if (typeof runCode === 'function') runCode();
+  } else {
+    videoMediaRec.stop();
+    if (typeof origStopCode === 'function') origStopCode();
+  }
+}
+
+// Автоматически завершаем запись видео или озвучки при нажатии главной кнопки "■ Стоп"
+const prevStopCode = window.stopCode;
+window.stopCode = function(...args) {
+  if (videoMediaRec && videoMediaRec.state === 'recording') {
+    videoMediaRec.stop();
+  }
+  if (isSyncRecording && mediaRec && mediaRec.state === 'recording') {
+    const syncBtn = document.getElementById('syncRecBtn');
+    if (syncBtn) {
+      syncBtn.textContent = '🎬 Озвучка';
+      syncBtn.style.background = '#2ea043';
+    }
+    mediaRec.stop();
+  }
+  if (typeof prevStopCode === 'function') {
+    return prevStopCode.apply(this, args);
+  }
+};
  
 </script>
 </body>
