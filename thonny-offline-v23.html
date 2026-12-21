@@ -1959,29 +1959,46 @@ function deleteSound(name) {
   renderSoundChips();
 }
 
-window.playAudioAsset = function(name, loop) {
+// === ВОСПРОИЗВЕДЕНИЕ WAV ЧЕРЕЗ AUDIOCONTEXT (БЕЗ БАГОВ SAFARI) ===
+const decodedWavCache = {};
+
+window.playAudioAsset = async function(name, loop) {
   const url = audioAssets[name];
   if (!url) return;
   window.stopAudioAsset(name);
-  const a = new Audio(url);
-  a.loop = !!loop;
   try {
     const { ctx, dest } = getAudioRouting();
-    if (ctx && dest) {
-      const src = ctx.createMediaElementSource(a);
-      src.connect(ctx.destination);
-      src.connect(dest);
+    if (!decodedWavCache[name]) {
+      const resp = await fetch(url);
+      const arr = await resp.arrayBuffer();
+      decodedWavCache[name] = await ctx.decodeAudioData(arr);
     }
-  } catch (e) {}
-  activePlayers[name] = a;
-  a.play().catch(() => {});
+    const src = ctx.createBufferSource();
+    src.buffer = decodedWavCache[name];
+    src.loop = !!loop;
+    src.connect(ctx.destination);
+    if (dest) src.connect(dest);
+    activePlayers[name] = src;
+    src.start(0);
+  } catch (e) {
+    const a = new Audio(url);
+    a.loop = !!loop;
+    activePlayers[name] = a;
+    a.play().catch(() => {});
+  }
 };
 
 window.stopAudioAsset = function(name) {
   if (name) {
-    if (activePlayers[name]) { activePlayers[name].pause(); activePlayers[name].currentTime = 0; delete activePlayers[name]; }
+    if (activePlayers[name]) {
+      try { activePlayers[name].stop ? activePlayers[name].stop() : activePlayers[name].pause(); } catch (e) {}
+      delete activePlayers[name];
+    }
   } else {
-    Object.keys(activePlayers).forEach(k => { activePlayers[k].pause(); activePlayers[k].currentTime = 0; delete activePlayers[k]; });
+    Object.keys(activePlayers).forEach(k => {
+      try { activePlayers[k].stop ? activePlayers[k].stop() : activePlayers[k].pause(); } catch (e) {}
+      delete activePlayers[k];
+    });
   }
 };
 
@@ -2000,37 +2017,43 @@ if (typeof origRunCode === 'function') {
   };
 }
 
+// === ЭКСПОРТ ВИДЕО (iOS Safari + ПК БЕЗ 0 КБ) ===
 let videoMediaRec = null;
 let videoChunks = [];
-let videoPulseTimer = null;
+let videoRafId = null;
 
 function toggleVideoExport() {
   const btn = document.getElementById('videoBtn');
   if (!videoMediaRec || videoMediaRec.state === 'inactive') {
     const canvas = document.getElementById('tkCanvas');
-    if (!canvas || !canvas.captureStream) { alert('Запись видео не поддерживается'); return; }
+    if (!canvas || !canvas.captureStream) {
+      alert('Запись видео не поддерживается в этом браузере');
+      return;
+    }
+
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const { ctx, dest } = getAudioRouting();
-    const silentOsc = ctx.createOscillator();
-    const silentGain = ctx.createGain();
-    silentGain.gain.value = 0.0001;
-    silentOsc.connect(silentGain);
-    if (dest) silentGain.connect(dest);
-    silentOsc.start();
 
     const canvasStream = canvas.captureStream(30);
     const tracks = [...canvasStream.getVideoTracks()];
-    if (dest && dest.stream) tracks.push(...dest.stream.getAudioTracks());
+    // На iOS Safari комбинированный аудиопоток из AudioContext даёт 0 КБ, поэтому на iOS пишем чистый видеопоток, а на ПК — со звуком
+    if (!isIOS && dest && dest.stream) {
+      tracks.push(...dest.stream.getAudioTracks());
+    }
     const combinedStream = new MediaStream(tracks);
 
-    const mimeCandidates = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    const mimeCandidates = ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
     const mimeType = mimeCandidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
 
     videoChunks = [];
     videoMediaRec = mimeType ? new MediaRecorder(combinedStream, { mimeType }) : new MediaRecorder(combinedStream);
-    videoMediaRec.ondataavailable = e => { if (e.data && e.data.size > 0) videoChunks.push(e.data); };
+
+    videoMediaRec.ondataavailable = e => {
+      if (e.data && e.data.size > 0) videoChunks.push(e.data);
+    };
+
     videoMediaRec.onstop = () => {
-      clearInterval(videoPulseTimer);
-      try { silentOsc.stop(); } catch (e) {}
+      if (videoRafId) { cancelAnimationFrame(videoRafId); videoRafId = null; }
       const finalType = videoMediaRec.mimeType || mimeType || 'video/mp4';
       const ext = finalType.includes('webm') ? 'webm' : 'mp4';
       const blob = new Blob(videoChunks, { type: finalType });
@@ -2046,12 +2069,16 @@ function toggleVideoExport() {
       btn.style.background = '#d97706';
     };
 
-    videoPulseTimer = setInterval(() => {
-      const vTrack = canvasStream.getVideoTracks()[0];
-      if (vTrack && vTrack.requestFrame) vTrack.requestFrame();
-    }, 33);
+    // Принудительно обновляем холст каждый кадр, чтобы MediaRecorder не получал пустой поток (0 КБ)
+    const keepCanvasAlive = () => {
+      if (window._tkEngine && typeof window._tkEngine.draw === 'function') {
+        window._tkEngine.draw();
+      }
+      videoRafId = requestAnimationFrame(keepCanvasAlive);
+    };
+    keepCanvasAlive();
 
-    videoMediaRec.start(250);
+    videoMediaRec.start(100);
     btn.textContent = '⏹ Стоп видео';
     btn.style.background = '#da3633';
     if (typeof window.runCode === 'function') window.runCode();
@@ -2070,6 +2097,7 @@ if (typeof origStopCode === 'function') {
     return origStopCode.apply(this, args);
   };
 }
+
 
  
 </script>
