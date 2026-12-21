@@ -255,27 +255,35 @@
 </div>
 
 <div class="assets-bar" id="assetsBar"></div>
-  <div id="audioStudio" style="display:none; background:#1c1926; border-bottom:1px solid #333; padding:8px; flex-direction:column; gap:6px; flex-shrink:0;">
-  <div style="display:flex; gap:6px; align-items:center;">
-    <button id="recBtn" style="background:#da3633; padding:6px 10px;" onclick="toggleRecord()">⏺ Запись</button>
-    <button id="syncRecBtn" style="background:#2ea043; padding:6px 10px;" onclick="toggleSyncRecord()">🎬 Озвучка</button>
-
+   <div id="audioStudio" style="display:none; background:#1c1926; border-bottom:1px solid #333; padding:8px; flex-direction:column; gap:6px; flex-shrink:0;">
+  <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+    <button id="recBtn" style="background:#da3633; padding:6px 10px;" onclick="toggleRecord(false)">⏺ Запись</button>
+    <button id="syncRecBtn" style="background:#2ea043; padding:6px 10px;" onclick="toggleRecord(true)">🎬 Озвучка (4с)</button>
     <button style="background:#30363d; padding:6px 10px;" onclick="document.getElementById('audioFileInput').click()">📂 Файл</button>
     <input type="file" id="audioFileInput" accept="audio/*" style="display:none" onchange="handleAudioFile(event)">
     <span id="recStatus" style="font-size:12px; color:#c9d1d9; margin-left:4px;">Готов к записи</span>
   </div>
   <div id="trimBox" style="display:none; flex-direction:column; gap:6px; background:#14111c; padding:6px; border-radius:6px;">
-    <canvas id="waveCanvas" width="320" height="44" style="width:100%; height:44px; background:#0d0b12; border-radius:4px;"></canvas>
+    <canvas id="waveCanvas" width="360" height="54" style="width:100%; height:54px; background:#0d0b12; border-radius:4px; touch-action:none; cursor:pointer;"></canvas>
+    <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
+      <button type="button" style="background:#8957e5; padding:4px 8px; font-size:11px;" onclick="splitClipAtCursor()">✂ Разрезать</button>
+      <button type="button" style="background:#30363d; padding:4px 8px; font-size:11px;" onclick="nudgeClip(-0.1)">⬅ -0.1с</button>
+      <button type="button" style="background:#30363d; padding:4px 8px; font-size:11px;" onclick="nudgeClip(0.1)">➡ +0.1с</button>
+      <button type="button" style="background:#b62324; padding:4px 8px; font-size:11px;" onclick="deleteSelectedClip()">✂ Убрать кусок</button>
+      <button type="button" style="background:#484f58; padding:4px 8px; font-size:11px;" onclick="clearTimeline()">🗑 Стереть всё</button>
+    </div>
     <div style="display:flex; gap:8px; align-items:center; font-size:11px; color:#8b949e;">
-      <span>Начало:</span><input type="range" id="trimStart" min="0" max="100" value="0" style="flex:1" oninput="drawWave()">
-      <span>Конец:</span><input type="range" id="trimEnd" min="0" max="100" value="100" style="flex:1" oninput="drawWave()">
+      <span>Край L:</span><input type="range" id="trimStart" min="0" max="100" value="0" style="flex:1" oninput="updateClipTrim()">
+      <span>Край R:</span><input type="range" id="trimEnd" min="0" max="100" value="100" style="flex:1" oninput="updateClipTrim()">
     </div>
     <div style="display:flex; gap:6px;">
-      <button style="background:#1f6feb; padding:5px 10px; font-size:12px;" onclick="previewTrim()">▶ Тест</button>
-      <button style="background:#2ea043; padding:5px 10px; font-size:12px; flex:1;" onclick="saveTrimmedSound()">💾 Сохранить звук</button>
+      <button type="button" style="background:#1f6feb; padding:5px 10px; font-size:12px;" onclick="previewTimeline()">▶ Тест</button>
+      <button type="button" style="background:#238636; padding:5px 10px; font-size:12px;" onclick="previewWithAnim()">▶ С видео</button>
+      <button type="button" style="background:#2ea043; padding:5px 10px; font-size:12px; flex:1;" onclick="saveTrimmedSound()">💾 В файл</button>
     </div>
   </div>
 </div>
+
 
 <div class="quick-bar" id="quickBar">
   <button class="q-btn" type="button" data-ins="    ">Tab</button>
@@ -1503,119 +1511,377 @@ function toggleAudioStudio() {
   box.style.display = (box.style.display === 'none' || !box.style.display) ? 'flex' : 'none';
 }
 
-async function toggleRecord() {
-  const btn = document.getElementById('recBtn');
-  const st = document.getElementById('recStatus');
-  if (!mediaRec || mediaRec.state === 'inactive') {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      recChunks = [];
-      mediaRec = new MediaRecorder(stream);
-      mediaRec.ondataavailable = e => { if (e.data.size > 0) recChunks.push(e.data); };
-      mediaRec.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        const blob = new Blob(recChunks, { type: mediaRec.mimeType || 'audio/webm' });
-        await loadAudioBlob(blob);
-      };
-      mediaRec.start();
-      btn.textContent = '⏹ Стоп';
-      btn.style.background = '#1f6feb';
-      st.textContent = 'Идёт запись...';
-    } catch (e) {
-      st.textContent = 'Нет доступа к микрофону';
+// === ЧАСТЬ А: ЗАПИСЬ С ОТСЧЁТОМ И МОНТАЖНЫЙ СТОЛ ===
+let appAudioCtx = null;
+let appAudioDest = null;
+let isRecordingPcm = false;
+let pcmChunks = [];
+let pcmProcessor = null;
+let pcmStream = null;
+let countdownTimer = null;
+
+let timelineClips = [];
+let selectedClipId = null;
+let timelineCursorSec = 0;
+let activeTimelineNodes = [];
+let draggingClip = false;
+let dragStartX = 0;
+let dragOrigOffset = 0;
+
+function getAudioRouting() {
+  if (!appAudioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      appAudioCtx = new Ctx();
+      appAudioDest = appAudioCtx.createMediaStreamDestination();
     }
-  } else {
-    mediaRec.stop();
-    btn.textContent = '⏺ Запись';
-    btn.style.background = '#da3633';
-    st.textContent = 'Обработка...';
   }
+  if (appAudioCtx && appAudioCtx.state === 'suspended') {
+    appAudioCtx.resume().catch(() => {});
+  }
+  return { ctx: appAudioCtx, dest: appAudioDest };
+}
+
+function getAudioCtx() {
+  return getAudioRouting().ctx;
+}
+
+function resetRecButtons() {
+  const b1 = document.getElementById('recBtn');
+  const b2 = document.getElementById('syncRecBtn');
+  if (b1) { b1.textContent = '⏺ Запись'; b1.style.background = '#da3633'; }
+  if (b2) { b2.textContent = '🎬 Озвучка (4с)'; b2.style.background = '#2ea043'; }
+}
+
+async function toggleRecord(withSyncAndCountdown) {
+  const st = document.getElementById('recStatus');
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+    resetRecButtons();
+    st.textContent = 'Отменено';
+    return;
+  }
+  if (isRecordingPcm) {
+    stopPcmRecording(withSyncAndCountdown);
+    return;
+  }
+  try {
+    const { ctx } = getAudioRouting();
+    pcmStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const activeBtn = document.getElementById(withSyncAndCountdown ? 'syncRecBtn' : 'recBtn');
+
+    const startCapture = () => {
+      pcmChunks = [];
+      isRecordingPcm = true;
+      const source = ctx.createMediaStreamSource(pcmStream);
+      pcmProcessor = ctx.createScriptProcessor(4096, 1, 1);
+      pcmProcessor.onaudioprocess = (e) => {
+        if (!isRecordingPcm) return;
+        pcmChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      };
+      source.connect(pcmProcessor);
+      pcmProcessor.connect(ctx.destination);
+
+      if (activeBtn) {
+        activeBtn.textContent = '⏹ Стоп';
+        activeBtn.style.background = '#1f6feb';
+      }
+      st.textContent = withSyncAndCountdown ? 'Идёт озвучка...' : 'Идёт запись...';
+      if (withSyncAndCountdown && typeof runCode === 'function') {
+        runCode(null, true);
+      }
+    };
+
+    if (withSyncAndCountdown) {
+      let sec = 4;
+      if (activeBtn) {
+        activeBtn.textContent = `⏳ ${sec}с (Отмена)`;
+        activeBtn.style.background = '#d97706';
+      }
+      st.textContent = `Приготовьтесь: ${sec}...`;
+      countdownTimer = setInterval(() => {
+        sec--;
+        if (sec > 0) {
+          if (activeBtn) activeBtn.textContent = `⏳ ${sec}с (Отмена)`;
+          st.textContent = `Приготовьтесь: ${sec}...`;
+        } else {
+          clearInterval(countdownTimer);
+          countdownTimer = null;
+          startCapture();
+        }
+      }, 1000);
+    } else {
+      startCapture();
+    }
+  } catch (e) {
+    st.textContent = 'Нет доступа к микрофону';
+    resetRecButtons();
+  }
+}
+
+function stopPcmRecording(wasSync) {
+  isRecordingPcm = false;
+  resetRecButtons();
+  const st = document.getElementById('recStatus');
+  if (pcmProcessor) { try { pcmProcessor.disconnect(); } catch (e) {} pcmProcessor = null; }
+  if (pcmStream) { pcmStream.getTracks().forEach(t => t.stop()); pcmStream = null; }
+  if (wasSync && typeof origStopCode === 'function') origStopCode();
+
+  const totalLen = pcmChunks.reduce((acc, c) => acc + c.length, 0);
+  if (totalLen === 0) { st.textContent = 'Пустая запись'; return; }
+  const ctx = getAudioCtx();
+  const buf = ctx.createBuffer(1, totalLen, ctx.sampleRate);
+  const channel = buf.getChannelData(0);
+  let offset = 0;
+  for (const chunk of pcmChunks) { channel.set(chunk, offset); offset += chunk.length; }
+  pcmChunks = [];
+  loadBufferToTimeline(buf);
 }
 
 async function handleAudioFile(e) {
   const file = e.target.files[0];
   if (!file) return;
   document.getElementById('recStatus').textContent = 'Загрузка файла...';
-  await loadAudioBlob(file);
+  try {
+    const ctx = getAudioCtx();
+    const arr = await file.arrayBuffer();
+    const buf = await ctx.decodeAudioData(arr);
+    loadBufferToTimeline(buf);
+  } catch (err) {
+    document.getElementById('recStatus').textContent = 'Ошибка формата аудио';
+  }
   e.target.value = '';
 }
 
-async function loadAudioBlob(blob) {
-  try {
-    const ctx = getAudioCtx();
-    const arr = await blob.arrayBuffer();
-    rawAudioBuf = await ctx.decodeAudioData(arr);
-    document.getElementById('trimStart').value = 0;
-    document.getElementById('trimEnd').value = 100;
-    document.getElementById('trimBox').style.display = 'flex';
-    document.getElementById('recStatus').textContent = `Длина: ${rawAudioBuf.duration.toFixed(1)} сек`;
-    drawWave();
-  } catch (e) {
-    document.getElementById('recStatus').textContent = 'Ошибка формата аудио';
-  }
+function loadBufferToTimeline(buf) {
+  rawAudioBuf = buf;
+  const clip = { id: Date.now() + Math.random(), buffer: buf, offset: 0, trimStart: 0, trimEnd: 1 };
+  timelineClips = [clip];
+  selectedClipId = clip.id;
+  timelineCursorSec = 0;
+  syncSlidersToClip();
+  document.getElementById('trimBox').style.display = 'flex';
+  updateTimelineStatus();
+  drawWave();
 }
 
+function getSelectedClip() { return timelineClips.find(c => c.id === selectedClipId) || timelineClips[0] || null; }
+function getClipDuration(clip) { return clip.buffer.duration * (clip.trimEnd - clip.trimStart); }
+function getTotalTimelineDuration() { return timelineClips.length ? Math.max(0.5, ...timelineClips.map(c => c.offset + getClipDuration(c))) : 0; }
+
+function syncSlidersToClip() {
+  const clip = getSelectedClip();
+  if (!clip) return;
+  document.getElementById('trimStart').value = Math.round(clip.trimStart * 100);
+  document.getElementById('trimEnd').value = Math.round(clip.trimEnd * 100);
+}
+
+function updateClipTrim() {
+  const clip = getSelectedClip();
+  if (!clip) return;
+  let s = parseInt(document.getElementById('trimStart').value) / 100;
+  let e = parseInt(document.getElementById('trimEnd').value) / 100;
+  if (s >= e - 0.01) { s = Math.max(0, e - 0.02); document.getElementById('trimStart').value = Math.round(s * 100); }
+  clip.trimStart = s;
+  clip.trimEnd = e;
+  updateTimelineStatus();
+  drawWave();
+}
+
+function splitClipAtCursor() {
+  const clip = getSelectedClip();
+  if (!clip) return;
+  const dur = getClipDuration(clip);
+  const rel = timelineCursorSec - clip.offset;
+  if (rel <= 0.05 || rel >= dur - 0.05) { document.getElementById('recStatus').textContent = 'Поставьте курсор внутрь куска'; return; }
+  const splitRatio = clip.trimStart + (rel / clip.buffer.duration);
+  const secondClip = { id: Date.now() + Math.random(), buffer: clip.buffer, offset: timelineCursorSec, trimStart: splitRatio, trimEnd: clip.trimEnd };
+  clip.trimEnd = splitRatio;
+  timelineClips.push(secondClip);
+  selectedClipId = secondClip.id;
+  syncSlidersToClip();
+  updateTimelineStatus();
+  drawWave();
+}
+
+function nudgeClip(deltaSec) {
+  const clip = getSelectedClip();
+  if (!clip) return;
+  clip.offset = Math.max(0, Math.round((clip.offset + deltaSec) * 100) / 100);
+  updateTimelineStatus();
+  drawWave();
+}
+
+function deleteSelectedClip() {
+  if (!timelineClips.length) return;
+  timelineClips = timelineClips.filter(c => c.id !== selectedClipId);
+  if (!timelineClips.length) { clearTimeline(); return; }
+  selectedClipId = timelineClips[0].id;
+  syncSlidersToClip();
+  updateTimelineStatus();
+  drawWave();
+}
+
+function clearTimeline() {
+  stopTimelinePlayback();
+  timelineClips = [];
+  selectedClipId = null;
+  rawAudioBuf = null;
+  document.getElementById('trimBox').style.display = 'none';
+  document.getElementById('recStatus').textContent = 'Дорожка очищена';
+}
+
+function updateTimelineStatus() {
+  const clip = getSelectedClip();
+  if (!clip) return;
+  document.getElementById('recStatus').textContent = `Кусков: ${timelineClips.length} | Сдвиг: ${clip.offset.toFixed(1)}с | Всего: ${getTotalTimelineDuration().toFixed(1)}с`;
+}
+// === БЛОК Б-1: ВОЛНА И УПРАВЛЕНИЕ ТАЙМЛАЙНОМ ===
 function drawWave() {
-  if (!rawAudioBuf) return;
   const c = document.getElementById('waveCanvas');
+  if (!c) return;
   const ctx = c.getContext('2d');
   const w = c.width, h = c.height;
   ctx.clearRect(0, 0, w, h);
 
-  const data = rawAudioBuf.getChannelData(0);
-  const step = Math.ceil(data.length / w);
-  const amp = h / 2;
+  if (!timelineClips.length) return;
+  const totalSec = Math.max(getTotalTimelineDuration() + 0.5, 2.0);
+  const pxPerSec = w / totalSec;
 
-  ctx.fillStyle = '#8957e5';
-  for (let i = 0; i < w; i++) {
-    let min = 1.0, max = -1.0;
-    for (let j = 0; j < step; j++) {
-      const datum = data[(i * step) + j];
-      if (datum < min) min = datum;
-      if (datum > max) max = datum;
-    }
-    ctx.fillRect(i, (1 + min) * amp, 1, Math.max(1, (max - min) * amp));
+  ctx.strokeStyle = '#21262d';
+  ctx.lineWidth = 1;
+  for (let s = 1; s < totalSec; s++) {
+    const gx = s * pxPerSec;
+    ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
   }
 
-  let s = parseInt(document.getElementById('trimStart').value);
-  let e = parseInt(document.getElementById('trimEnd').value);
-  if (s >= e) { s = Math.max(0, e - 1); document.getElementById('trimStart').value = s; }
+  for (const clip of timelineClips) {
+    const isSel = clip.id === selectedClipId;
+    const dur = getClipDuration(clip);
+    const x = clip.offset * pxPerSec;
+    const cw = Math.max(4, dur * pxPerSec);
 
-  const x1 = (s / 100) * w;
-  const x2 = (e / 100) * w;
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-  ctx.fillRect(0, 0, x1, h);
-  ctx.fillRect(x2, 0, w - x2, h);
+    ctx.fillStyle = isSel ? 'rgba(137, 87, 229, 0.32)' : 'rgba(48, 54, 61, 0.5)';
+    ctx.fillRect(x, 2, cw, h - 4);
+    ctx.strokeStyle = isSel ? '#a371f7' : '#6e7681';
+    ctx.lineWidth = isSel ? 2 : 1;
+    ctx.strokeRect(x, 2, cw, h - 4);
 
-  ctx.strokeStyle = '#3fb950';
+    const data = clip.buffer.getChannelData(0);
+    const startIdx = Math.floor(clip.trimStart * data.length);
+    const endIdx = Math.floor(clip.trimEnd * data.length);
+    const span = Math.max(1, endIdx - startIdx);
+    const step = Math.max(1, Math.floor(span / cw));
+    const amp = (h - 8) / 2;
+
+    ctx.fillStyle = isSel ? '#d2a8ff' : '#8b949e';
+    for (let i = 0; i < cw; i++) {
+      let min = 1.0, max = -1.0;
+      const base = startIdx + Math.floor((i / cw) * span);
+      for (let j = 0; j < step; j++) {
+        const val = data[base + j] || 0;
+        if (val < min) min = val;
+        if (val > max) max = val;
+      }
+      ctx.fillRect(x + i, 4 + (1 + min) * amp, 1, Math.max(1, (max - min) * amp));
+    }
+  }
+
+  const cx = timelineCursorSec * pxPerSec;
+  ctx.strokeStyle = '#f0883e';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(x1, 0); ctx.lineTo(x1, h);
-  ctx.moveTo(x2, 0); ctx.lineTo(x2, h);
+  ctx.moveTo(cx, 0); ctx.lineTo(cx, h);
   ctx.stroke();
 }
 
-function getTrimmedBuffer() {
-  const ctx = getAudioCtx();
-  const s = parseInt(document.getElementById('trimStart').value) / 100;
-  const e = parseInt(document.getElementById('trimEnd').value) / 100;
-  const startSample = Math.floor(s * rawAudioBuf.length);
-  const endSample = Math.max(startSample + 1, Math.floor(e * rawAudioBuf.length));
-  const len = endSample - startSample;
-  const newBuf = ctx.createBuffer(1, len, rawAudioBuf.sampleRate);
-  newBuf.getChannelData(0).set(rawAudioBuf.getChannelData(0).subarray(startSample, endSample));
-  return newBuf;
+(function initWaveInteractions() {
+  const c = document.getElementById('waveCanvas');
+  if (!c) return;
+  const getSecFromEvent = (e) => {
+    const rect = c.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const totalSec = Math.max(getTotalTimelineDuration() + 0.5, 2.0);
+    return Math.max(0, ((clientX - rect.left) / rect.width) * totalSec);
+  };
+  const onDown = (e) => {
+    if (!timelineClips.length) return;
+    const sec = getSecFromEvent(e);
+    timelineCursorSec = sec;
+    const hit = [...timelineClips].reverse().find(cl => sec >= cl.offset && sec <= cl.offset + getClipDuration(cl));
+    if (hit) {
+      selectedClipId = hit.id;
+      syncSlidersToClip();
+      draggingClip = true;
+      dragStartX = sec;
+      dragOrigOffset = hit.offset;
+    }
+    updateTimelineStatus();
+    drawWave();
+  };
+  const onMove = (e) => {
+    if (!draggingClip) return;
+    const clip = getSelectedClip();
+    if (!clip) return;
+    const sec = getSecFromEvent(e);
+    clip.offset = Math.max(0, Math.round((dragOrigOffset + (sec - dragStartX)) * 50) / 50);
+    timelineCursorSec = clip.offset;
+    updateTimelineStatus();
+    drawWave();
+  };
+  const onUp = () => { draggingClip = false; };
+  c.addEventListener('mousedown', onDown);
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  c.addEventListener('touchstart', onDown, { passive: true });
+  c.addEventListener('touchmove', onMove, { passive: true });
+  c.addEventListener('touchend', onUp);
+})();
+
+function stopTimelinePlayback() {
+  activeTimelineNodes.forEach(n => { try { n.stop(); } catch (e) {} });
+  activeTimelineNodes = [];
 }
 
-function previewTrim() {
-  if (!rawAudioBuf) return;
-  if (previewSrc) { try { previewSrc.stop(); } catch (e) {} }
+function playTimelineNow() {
+  stopTimelinePlayback();
+  if (!timelineClips.length) return;
+  const { ctx, dest } = getAudioRouting();
+  const now = ctx.currentTime + 0.02;
+  for (const clip of timelineClips) {
+    const src = ctx.createBufferSource();
+    src.buffer = clip.buffer;
+    const startOffset = clip.trimStart * clip.buffer.duration;
+    const dur = getClipDuration(clip);
+    if (dur <= 0.01) continue;
+    src.connect(ctx.destination);
+    if (dest) src.connect(dest);
+    src.start(now + clip.offset, startOffset, dur);
+    activeTimelineNodes.push(src);
+  }
+}
+
+function previewTimeline() { playTimelineNow(); }
+function previewWithAnim() { if (typeof runCode === 'function') runCode(); }
+
+// === БЛОК Б-2: СОХРАНЕНИЕ WAV И ЭКСПОРТ ВИДЕО ===
+function renderTimelineToBuffer() {
   const ctx = getAudioCtx();
-  const buf = getTrimmedBuffer();
-  previewSrc = ctx.createBufferSource();
-  previewSrc.buffer = buf;
-  previewSrc.connect(ctx.destination);
-  previewSrc.start();
+  const totalSec = getTotalTimelineDuration();
+  const totalSamples = Math.max(1, Math.ceil(totalSec * ctx.sampleRate));
+  const outBuf = ctx.createBuffer(1, totalSamples, ctx.sampleRate);
+  const outData = outBuf.getChannelData(0);
+  for (const clip of timelineClips) {
+    const inData = clip.buffer.getChannelData(0);
+    const sIdx = Math.floor(clip.trimStart * inData.length);
+    const eIdx = Math.floor(clip.trimEnd * inData.length);
+    const destStart = Math.floor(clip.offset * ctx.sampleRate);
+    for (let i = sIdx, j = destStart; i < eIdx && j < totalSamples; i++, j++) {
+      outData[j] = Math.max(-1, Math.min(1, outData[j] + inData[i]));
+    }
+  }
+  return outBuf;
 }
 
 function bufferToWavDataUrl(buffer) {
@@ -1625,10 +1891,9 @@ function bufferToWavDataUrl(buffer) {
   const writeStr = (pos, str) => { for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i)); };
   writeStr(0, 'RIFF'); view.setUint32(4, length - 8, true); writeStr(8, 'WAVE');
   writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
-  view.setUint16(22, numOfChan, true); view.setUint32(24, buffer.sampleRate, true);
-  view.setUint32(28, buffer.sampleRate * 2, true); view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true); writeStr(36, 'data'); view.setUint32(40, buffer.length * 2, true);
-
+  writeStr(22, numOfChan, true); view.setUint32(24, buffer.sampleRate, true);
+  writeStr(28, buffer.sampleRate * 2, true); view.setUint16(32, 2, true);
+  writeStr(34, 16, true); writeStr(36, 'data'); view.setUint32(40, buffer.length * 2, true);
   const data = buffer.getChannelData(0);
   let offset = 44;
   for (let i = 0; i < data.length; i++, offset += 2) {
@@ -1642,23 +1907,21 @@ function bufferToWavDataUrl(buffer) {
 }
 
 function saveTrimmedSound() {
-  if (!rawAudioBuf) return;
+  if (!timelineClips.length) return;
   let name = prompt('Имя звука (без пробелов):', 'zvuk1');
   if (!name) return;
   name = name.trim().replace(/[^a-zA-Z0-9_-]/g, '');
   if (!name) name = 'zvuk';
   if (!name.endsWith('.wav')) name += '.wav';
-
-  const wavUrl = bufferToWavDataUrl(getTrimmedBuffer());
+  const wavUrl = bufferToWavDataUrl(renderTimelineToBuffer());
   audioAssets[name] = wavUrl;
   try {
     const saved = JSON.parse(localStorage.getItem('thonny_sounds') || '{}');
     saved[name] = wavUrl;
     localStorage.setItem('thonny_sounds', JSON.stringify(saved));
   } catch (e) {}
-
   renderSoundChips();
-  document.getElementById('trimBox').style.display = 'none';
+  clearTimeline();
   document.getElementById('recStatus').textContent = `Сохранён: ${name}`;
 }
 
@@ -1702,6 +1965,14 @@ window.playAudioAsset = function(name, loop) {
   window.stopAudioAsset(name);
   const a = new Audio(url);
   a.loop = !!loop;
+  try {
+    const { ctx, dest } = getAudioRouting();
+    if (ctx && dest) {
+      const src = ctx.createMediaElementSource(a);
+      src.connect(ctx.destination);
+      src.connect(dest);
+    }
+  } catch (e) {}
   activePlayers[name] = a;
   a.play().catch(() => {});
 };
@@ -1720,124 +1991,46 @@ try {
   renderSoundChips();
 } catch (e) {}
 
-const origStopCode = window.stopCode;
-if (typeof origStopCode === 'function') {
-  window.stopCode = function(...args) {
-    window.stopAudioAsset();
-    return origStopCode.apply(this, args);
+const origRunCode = window.runCode;
+if (typeof origRunCode === 'function') {
+  window.runCode = async function(e, skipTimeline) {
+    const res = await origRunCode.call(this, e);
+    if (!skipTimeline && timelineClips.length > 0) playTimelineNow();
+    return res;
   };
 }
-// === ЭКСПОРТ ВИДЕО СО ЗВУКОМ И СИНХРОННАЯ ОЗВУЧКА ===
-let appAudioCtx = null;
-let appAudioDest = null;
+
 let videoMediaRec = null;
 let videoChunks = [];
-let isSyncRecording = false;
+let videoPulseTimer = null;
 
-function getAudioRouting() {
-  if (!appAudioCtx) {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (Ctx) {
-      appAudioCtx = new Ctx();
-      appAudioDest = appAudioCtx.createMediaStreamDestination();
-    }
-  }
-  if (appAudioCtx && appAudioCtx.state === 'suspended') {
-    appAudioCtx.resume().catch(() => {});
-  }
-  return { ctx: appAudioCtx, dest: appAudioDest };
-}
-
-// Переключаем playAudioAsset на маршрутизацию через AudioContext, чтобы звук писался и в динамики, и в видео
-window.playAudioAsset = function(name, loop) {
-  const url = audioAssets[name];
-  if (!url) return;
-  window.stopAudioAsset(name);
-  const a = new Audio(url);
-  a.loop = !!loop;
-  try {
-    const { ctx, dest } = getAudioRouting();
-    if (ctx && dest) {
-      const src = ctx.createMediaElementSource(a);
-      src.connect(ctx.destination);
-      src.connect(dest);
-    }
-  } catch (e) {}
-  activePlayers[name] = a;
-  a.play().catch(() => {});
-};
-
-// Синхронная запись с микрофона + мгновенный старт анимации
-async function toggleSyncRecord() {
-  const btn = document.getElementById('syncRecBtn');
-  const st = document.getElementById('recStatus');
-  if (!mediaRec || mediaRec.state === 'inactive') {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      recChunks = [];
-      isSyncRecording = true;
-      mediaRec = new MediaRecorder(stream);
-      mediaRec.ondataavailable = e => { if (e.data.size > 0) recChunks.push(e.data); };
-      mediaRec.onstart = () => {
-        // Запускаем анимацию ровно в момент старта записи микрофона
-        if (typeof runCode === 'function') runCode();
-      };
-      mediaRec.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        isSyncRecording = false;
-        const blob = new Blob(recChunks, { type: mediaRec.mimeType || 'audio/webm' });
-        await loadAudioBlob(blob);
-      };
-      mediaRec.start();
-      btn.textContent = '⏹ Стоп озвучки';
-      btn.style.background = '#1f6feb';
-      st.textContent = 'Синхронная запись...';
-    } catch (e) {
-      isSyncRecording = false;
-      st.textContent = 'Нет доступа к микрофону';
-    }
-  } else {
-    mediaRec.stop();
-    btn.textContent = '🎬 Озвучка';
-    btn.style.background = '#2ea043';
-    st.textContent = 'Обработка...';
-    if (typeof origStopCode === 'function') origStopCode();
-  }
-}
-
-// Запись холста и звука в видеофайл
 function toggleVideoExport() {
   const btn = document.getElementById('videoBtn');
   if (!videoMediaRec || videoMediaRec.state === 'inactive') {
     const canvas = document.getElementById('tkCanvas');
-    if (!canvas || !canvas.captureStream) {
-      alert('Запись видео не поддерживается в этом браузере');
-      return;
-    }
-    const { dest } = getAudioRouting();
+    if (!canvas || !canvas.captureStream) { alert('Запись видео не поддерживается'); return; }
+    const { ctx, dest } = getAudioRouting();
+    const silentOsc = ctx.createOscillator();
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0.0001;
+    silentOsc.connect(silentGain);
+    if (dest) silentGain.connect(dest);
+    silentOsc.start();
+
     const canvasStream = canvas.captureStream(30);
     const tracks = [...canvasStream.getVideoTracks()];
-    if (dest && dest.stream) {
-      tracks.push(...dest.stream.getAudioTracks());
-    }
+    if (dest && dest.stream) tracks.push(...dest.stream.getAudioTracks());
     const combinedStream = new MediaStream(tracks);
 
-    const mimeCandidates = [
-      'video/mp4;codecs=avc1,mp4a.40.2',
-      'video/mp4',
-      'video/webm;codecs=vp9,opus',
-      'video/webm'
-    ];
-    const mimeType = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
+    const mimeCandidates = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    const mimeType = mimeCandidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
 
     videoChunks = [];
     videoMediaRec = mimeType ? new MediaRecorder(combinedStream, { mimeType }) : new MediaRecorder(combinedStream);
-
-    videoMediaRec.ondataavailable = e => {
-      if (e.data && e.data.size > 0) videoChunks.push(e.data);
-    };
-
+    videoMediaRec.ondataavailable = e => { if (e.data && e.data.size > 0) videoChunks.push(e.data); };
     videoMediaRec.onstop = () => {
+      clearInterval(videoPulseTimer);
+      try { silentOsc.stop(); } catch (e) {}
       const finalType = videoMediaRec.mimeType || mimeType || 'video/mp4';
       const ext = finalType.includes('webm') ? 'webm' : 'mp4';
       const blob = new Blob(videoChunks, { type: finalType });
@@ -1853,36 +2046,31 @@ function toggleVideoExport() {
       btn.style.background = '#d97706';
     };
 
-    videoMediaRec.start(200);
+    videoPulseTimer = setInterval(() => {
+      const vTrack = canvasStream.getVideoTracks()[0];
+      if (vTrack && vTrack.requestFrame) vTrack.requestFrame();
+    }, 33);
+
+    videoMediaRec.start(250);
     btn.textContent = '⏹ Стоп видео';
     btn.style.background = '#da3633';
-
-    // Запускаем анимацию одновременно со стартом записи видео
-    if (typeof runCode === 'function') runCode();
+    if (typeof window.runCode === 'function') window.runCode();
   } else {
     videoMediaRec.stop();
-    if (typeof origStopCode === 'function') origStopCode();
+    if (typeof window.stopCode === 'function') window.stopCode();
   }
 }
 
-// Автоматически завершаем запись видео или озвучки при нажатии главной кнопки "■ Стоп"
-const prevStopCode = window.stopCode;
-window.stopCode = function(...args) {
-  if (videoMediaRec && videoMediaRec.state === 'recording') {
-    videoMediaRec.stop();
-  }
-  if (isSyncRecording && mediaRec && mediaRec.state === 'recording') {
-    const syncBtn = document.getElementById('syncRecBtn');
-    if (syncBtn) {
-      syncBtn.textContent = '🎬 Озвучка';
-      syncBtn.style.background = '#2ea043';
-    }
-    mediaRec.stop();
-  }
-  if (typeof prevStopCode === 'function') {
-    return prevStopCode.apply(this, args);
-  }
-};
+const origStopCode = window.stopCode;
+if (typeof origStopCode === 'function') {
+  window.stopCode = function(...args) {
+    window.stopAudioAsset();
+    stopTimelinePlayback();
+    if (videoMediaRec && videoMediaRec.state === 'recording') videoMediaRec.stop();
+    return origStopCode.apply(this, args);
+  };
+}
+
  
 </script>
 </body>
