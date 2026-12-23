@@ -4,9 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <title>Thonny Mini</title>
+<script>
+  const _muxUrl = ['https://cdn.jsdelivr.net', 'npm', 'mp4-muxer@5.1.3', 'build', 'mp4-muxer.min.js'].join('/');
+  const _muxScript = document.createElement('script');
+  _muxScript.src = _muxUrl;
+  document.head.appendChild(_muxScript);
+</script>
+
+
 <style>
+
   :root {
     --bg: #1e1e1e;
     --panel: #252526;
@@ -1164,9 +1172,14 @@ window.addEventListener("keydown", (e) => {
   } catch (err) {}
 });
 
+let pausedTimers = [];
+let isTkPaused = false;
+
 window._tkSchedule = (ms, cbId, gen) => {
   if (!isRunning || gen !== window.runGeneration) return;
-  const t = setTimeout(() => {
+  const item = { cbId, gen, remaining: ms, start: Date.now(), timerId: null };
+  const fire = () => {
+    timers = timers.filter(x => x !== item);
     if (!isRunning || !pyodide || gen !== window.runGeneration) return;
     try {
       pyodide.runPython(`_tk_run_cb(${cbId})`);
@@ -1174,16 +1187,46 @@ window._tkSchedule = (ms, cbId, gen) => {
       log(err.toString(), "err");
       stopCode(false);
     }
-  }, ms);
-  timers.push(t);
+  };
+  if (isTkPaused) {
+    pausedTimers.push(item);
+  } else {
+    item.timerId = setTimeout(fire, ms);
+    timers.push(item);
+  }
 };
+
+function pauseTkTimers() {
+  if (!isRunning || isTkPaused) return;
+  isTkPaused = true;
+  const now = Date.now();
+  timers.forEach(item => {
+    clearTimeout(item.timerId);
+    item.remaining = Math.max(1, item.remaining - (now - item.start));
+    pausedTimers.push(item);
+  });
+  timers = [];
+}
+
+function resumeTkTimers() {
+  if (!isRunning || !isTkPaused) return;
+  isTkPaused = false;
+  const list = pausedTimers.splice(0);
+  list.forEach(item => {
+    if (item.gen === window.runGeneration) {
+      window._tkSchedule(item.remaining, item.cbId, item.gen);
+    }
+  });
+}
 
 function stopCode(showMsg = true) {
   window.runGeneration++;
   const wasRunning = isRunning;
   isRunning = false;
-  timers.forEach(clearTimeout);
+  isTkPaused = false;
+  timers.forEach(item => clearTimeout(item.timerId));
   timers = [];
+  pausedTimers = [];
   if (pyodide) {
     try {
       pyodide.runPython(`_tk_clear_all()`);
@@ -1193,6 +1236,9 @@ function stopCode(showMsg = true) {
     log("■ Остановлено", "err");
   }
 }
+
+
+
 
 stopBtn.addEventListener("click", (e) => {
   e.preventDefault();
@@ -1536,7 +1582,7 @@ function getAudioRouting() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (Ctx) {
       appAudioCtx = new Ctx();
-      appAudioDest = appAudioCtx.createMediaStreamDestination();
+      appAudioDest = appAudioCtx.createGain();
     }
   }
   if (appAudioCtx && appAudioCtx.state === 'suspended') {
@@ -1544,6 +1590,7 @@ function getAudioRouting() {
   }
   return { ctx: appAudioCtx, dest: appAudioDest };
 }
+
 
 function getAudioCtx() {
   return getAudioRouting().ctx;
@@ -1958,16 +2005,23 @@ function playTimelineNow(fromSec = 0) {
 }
 
 function toggleTimelinePause() {
-  if (!timelineClips.length) return;
-  if (isTimelinePlaying) {
+  if (!timelineClips.length && !isRunning) return;
+  if (isTimelinePlaying || (isRunning && !isTkPaused)) {
     stopTimelinePlayback(false);
+    pauseTkTimers();
     isTimelinePaused = true;
     updatePauseBtnUI();
     document.getElementById('recStatus').textContent = `Пауза: ${timelineCursorSec.toFixed(2)}с`;
-  } else if (isTimelinePaused) {
-    playTimelineNow(timelineCursorSec);
+  } else if (isTimelinePaused || isTkPaused) {
+    resumeTkTimers();
+    if (timelineClips.length) playTimelineNow(timelineCursorSec);
+    else {
+      isTimelinePaused = false;
+      updatePauseBtnUI();
+    }
   }
 }
+
 
 function previewTimeline() {
   playTimelineNow(isTimelinePaused ? timelineCursorSec : 0);
@@ -2047,10 +2101,21 @@ function renderSoundChips() {
     chip.className = 'asset-chip sound-chip';
     chip.style.background = '#2b2142';
     chip.style.color = '#d2a8ff';
-    chip.innerHTML = `<span onclick="insertSoundCode('${name}')">🔊 ${name}</span><span class="asset-del" onclick="deleteSound('${name}')">×</span>`;
+    chip.innerHTML = `<span onclick="insertSoundCode('${name}')">🔊 ${name}</span><span onclick="editSavedSound('${name}')" style="padding:0 4px;" title="Редактировать">✏️</span><span class="asset-del" onclick="deleteSound('${name}')">×</span>`;
     bar.appendChild(chip);
   });
 }
+
+function editSavedSound(name) {
+  const url = audioAssets[name];
+  if (!url) return;
+  const ctx = unlockAppAudio();
+  const buf = wavDataUrlToAudioBuffer(ctx, url);
+  document.getElementById('audioStudio').style.display = 'flex';
+  loadBufferToTimeline(buf);
+  document.getElementById('recStatus').textContent = `Редактирование: ${name}`;
+}
+
 
 function insertSoundCode(name) {
   const ta = document.getElementById('codeArea');
@@ -2164,104 +2229,147 @@ if (typeof origRunCode === 'function') {
 }
 
 
-// === ЭКСПОРТ ВИДЕО (iOS Safari + ПК БЕЗ 0 КБ) ===
-let videoMediaRec = null;
-let videoChunks = [];
-let videoRafId = null;
+// === ЭКСПОРТ MP4 СО ЗВУКОМ (WEBCODECS H.264 + AAC ДЛЯ iOS SAFARI И ПК) ===
+let mp4RecActive = false;
+let mp4Muxer = null;
+let mp4VideoEnc = null;
+let mp4AudioEnc = null;
+let mp4AudioNode = null;
+let mp4FrameTimer = null;
+let mp4StartTime = 0;
+let mp4AudioSampleOffset = 0;
 
-function toggleVideoExport() {
+async function toggleVideoExport() {
   const btn = document.getElementById('videoBtn');
-  if (!videoMediaRec || videoMediaRec.state === 'inactive') {
-    const canvas = document.getElementById('tkCanvas');
-    if (!canvas || !canvas.captureStream) {
-      alert('Запись видео не поддерживается в этом браузере');
+  if (!mp4RecActive) {
+    if (typeof Mp4Muxer === 'undefined' || typeof VideoEncoder === 'undefined') {
+      alert('Сборщик MP4 не загрузился. Откройте один раз с интернетом для кэширования.');
       return;
     }
+    const srcCanvas = document.getElementById('tkCanvas');
+    if (!isLandscape()) { portraitScreen = true; updateLayout(); }
+    else if (landscapeMode === 1) { landscapeMode = 0; updateLayout(); }
 
-    // Сначала открываем холст на экран, иначе iOS Safari не отдаст кадры из скрытого canvas
-    if (!isLandscape()) {
-      portraitScreen = true;
-      updateLayout();
-    } else if (landscapeMode === 1) {
-      landscapeMode = 0;
-      updateLayout();
-    }
-
+    const { ctx, dest } = getAudioRouting();
     unlockAppAudio();
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    const { dest } = getAudioRouting();
 
-    window._tkEngine.draw();
-    const canvasStream = isIOS ? canvas.captureStream() : canvas.captureStream(30);
-    const tracks = [...canvasStream.getVideoTracks()];
-    if (!isIOS && dest && dest.stream) {
-      tracks.push(...dest.stream.getAudioTracks());
+    // Кодек H.264 требует чётных размеров кадра (кратно 2)
+    const w = (srcCanvas.width % 2 === 0) ? srcCanvas.width : srcCanvas.width + 1;
+    const h = (srcCanvas.height % 2 === 0) ? srcCanvas.height : srcCanvas.height + 1;
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = w; offCanvas.height = h;
+    const offCtx = offCanvas.getContext('2d');
+
+    const hasAudio = typeof AudioEncoder !== 'undefined' && ctx && dest;
+    const sampleRate = ctx ? ctx.sampleRate : 44100;
+
+    mp4Muxer = new Mp4Muxer.Muxer({
+      target: new Mp4Muxer.ArrayBufferTarget(),
+      video: { codec: 'avc', width: w, height: h },
+      audio: hasAudio ? { codec: 'aac', numberOfChannels: 1, sampleRate } : undefined,
+      fastStart: 'in-memory'
+    });
+
+    mp4VideoEnc = new VideoEncoder({
+      output: (chunk, meta) => mp4Muxer.addVideoChunk(chunk, meta),
+      error: e => log('Ошибка видеокодека: ' + e.message, 'err')
+    });
+    mp4VideoEnc.configure({
+      codec: 'avc1.42001f',
+      width: w, height: h,
+      bitrate: 1_500_000,
+      framerate: 25
+    });
+
+    if (hasAudio) {
+      mp4AudioEnc = new AudioEncoder({
+        output: (chunk, meta) => mp4Muxer.addAudioChunk(chunk, meta),
+        error: e => log('Ошибка аудиокодека: ' + e.message, 'err')
+      });
+      mp4AudioEnc.configure({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 96000 });
+      mp4AudioSampleOffset = 0;
+      mp4AudioNode = ctx.createScriptProcessor(4096, 1, 1);
+      mp4AudioNode.onaudioprocess = (ev) => {
+        if (!mp4RecActive || !mp4AudioEnc || mp4AudioEnc.state !== 'configured') return;
+        const input = ev.inputBuffer.getChannelData(0);
+        const copy = new Float32Array(input.length);
+        copy.set(input);
+        const ad = new AudioData({
+          format: 'f32-planar',
+          sampleRate,
+          numberOfFrames: copy.length,
+          numberOfChannels: 1,
+          timestamp: Math.round((mp4AudioSampleOffset / sampleRate) * 1_000_000),
+          data: copy
+        });
+        mp4AudioSampleOffset += copy.length;
+        mp4AudioEnc.encode(ad);
+        ad.close();
+      };
+      dest.connect(mp4AudioNode);
+      mp4AudioNode.connect(ctx.destination);
     }
-    const combinedStream = new MediaStream(tracks);
 
-    const mimeCandidates = ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
-    const mimeType = mimeCandidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
-
-    videoChunks = [];
-    videoMediaRec = (!isIOS && mimeType) ? new MediaRecorder(combinedStream, { mimeType }) : new MediaRecorder(combinedStream);
-
-    videoMediaRec.ondataavailable = e => {
-      if (e.data && e.data.size > 0) videoChunks.push(e.data);
-    };
-
-    videoMediaRec.onstop = async () => {
-      if (videoRafId) { cancelAnimationFrame(videoRafId); videoRafId = null; }
-      btn.textContent = '🎬 Видео';
-      btn.style.background = '#d97706';
-
-      const finalType = videoMediaRec.mimeType || mimeType || 'video/mp4';
-      const ext = finalType.includes('webm') ? 'webm' : 'mp4';
-      const fileName = `animation.${ext}`;
-      const blob = new Blob(videoChunks, { type: finalType });
-
-      if (blob.size === 0) {
-        log('Не удалось записать кадры видео (0 КБ)', 'err');
-        return;
-      }
-      log(`Видео готово: ${(blob.size / 1024).toFixed(1)} КБ`, 'ok');
-
-      try {
-        const file = new File([blob], fileName, { type: finalType });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: fileName });
-          return;
-        }
-      } catch (err) {
-        if (err && err.name === 'AbortError') return;
-      }
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-    };
-
-    const keepCanvasAlive = () => {
-      if (window._tkEngine && typeof window._tkEngine.draw === 'function') {
-        window._tkEngine.draw();
-      }
-      videoRafId = requestAnimationFrame(keepCanvasAlive);
-    };
-    keepCanvasAlive();
-
-    // Без таймслайса (100) Safari корректно собирает заголовок MP4-контейнера
-    videoMediaRec.start();
+    mp4RecActive = true;
+    mp4StartTime = performance.now();
     btn.textContent = '⏹ Стоп видео';
     btn.style.background = '#da3633';
+
+    const captureFrame = () => {
+      if (!mp4RecActive || !mp4VideoEnc || mp4VideoEnc.state !== 'configured') return;
+      if (window._tkEngine) window._tkEngine.draw();
+      offCtx.fillStyle = window._tkEngine ? window._tkEngine.bg : '#ffffff';
+      offCtx.fillRect(0, 0, w, h);
+      offCtx.drawImage(srcCanvas, 0, 0);
+      const ts = Math.round((performance.now() - mp4StartTime) * 1000);
+      const frame = new VideoFrame(offCanvas, { timestamp: ts });
+      mp4VideoEnc.encode(frame);
+      frame.close();
+    };
+    captureFrame();
+    mp4FrameTimer = setInterval(captureFrame, 40);
     if (typeof window.runCode === 'function') window.runCode();
   } else {
-    videoMediaRec.stop();
-    if (typeof window.stopCode === 'function') window.stopCode();
+    await finishMp4Export();
   }
+}
+
+async function finishMp4Export() {
+  if (!mp4RecActive) return;
+  mp4RecActive = false;
+  if (mp4FrameTimer) { clearInterval(mp4FrameTimer); mp4FrameTimer = null; }
+  const btn = document.getElementById('videoBtn');
+  btn.textContent = '⏳ Сборка...';
+
+  if (mp4AudioNode) { try { mp4AudioNode.disconnect(); } catch (e) {} mp4AudioNode = null; }
+  try {
+    if (mp4VideoEnc && mp4VideoEnc.state === 'configured') await mp4VideoEnc.flush();
+    if (mp4AudioEnc && mp4AudioEnc.state === 'configured') await mp4AudioEnc.flush();
+    mp4Muxer.finalize();
+  } catch (e) { log('Ошибка финализации MP4: ' + e.message, 'err'); }
+
+  const buf = mp4Muxer.target.buffer;
+  const blob = new Blob([buf], { type: 'video/mp4' });
+  btn.textContent = '🎬 Видео';
+  btn.style.background = '#d97706';
+
+  if (blob.size === 0) { log('Пустой MP4-файл (0 КБ)', 'err'); return; }
+  log(`MP4 со звуком готов: ${(blob.size / 1024).toFixed(1)} КБ`, 'ok');
+
+  const fileName = 'animation.mp4';
+  try {
+    const file = new File([blob], fileName, { type: 'video/mp4' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: fileName });
+      return;
+    }
+  } catch (err) { if (err && err.name === 'AbortError') return; }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = fileName;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 const origStopCode = window.stopCode;
@@ -2269,10 +2377,11 @@ if (typeof origStopCode === 'function') {
   window.stopCode = function(...args) {
     window.stopAudioAsset();
     stopTimelinePlayback();
-    if (videoMediaRec && videoMediaRec.state === 'recording') videoMediaRec.stop();
+    if (mp4RecActive) finishMp4Export();
     return origStopCode.apply(this, args);
   };
 }
+
 
 
  
