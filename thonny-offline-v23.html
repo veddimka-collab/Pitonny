@@ -1488,7 +1488,8 @@ async function runCode(e) {
   }
 }
 
-runBtn.addEventListener("click", runCode);
+runBtn.addEventListener("click", (e) => window.runCode(e));
+
 
 initPyodide();
  // === АУДИО-СТУДИЯ И ОБРЕЗКА ЗВУКА ===
@@ -1962,16 +1963,40 @@ function deleteSound(name) {
 // === ВОСПРОИЗВЕДЕНИЕ WAV ЧЕРЕЗ AUDIOCONTEXT (БЕЗ БАГОВ SAFARI) ===
 const decodedWavCache = {};
 
+function unlockAppAudio() {
+  const { ctx } = getAudioRouting();
+  if (!ctx) return null;
+  try {
+    const b = ctx.createBuffer(1, 1, 22050);
+    const s = ctx.createBufferSource();
+    s.buffer = b;
+    s.connect(ctx.destination);
+    s.start(0);
+  } catch (e) {}
+  return ctx;
+}
+
+function base64WavToBuffer(dataUrl) {
+  const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
 window.playAudioAsset = async function(name, loop) {
   const url = audioAssets[name];
-  if (!url) return;
+  if (!url) {
+    log('Звук не найден: ' + name, 'err');
+    return;
+  }
   window.stopAudioAsset(name);
   try {
-    const { ctx, dest } = getAudioRouting();
+    const ctx = unlockAppAudio();
+    const { dest } = getAudioRouting();
     if (!decodedWavCache[name]) {
-      const resp = await fetch(url);
-      const arr = await resp.arrayBuffer();
-      decodedWavCache[name] = await ctx.decodeAudioData(arr);
+      const rawBuf = base64WavToBuffer(url);
+      decodedWavCache[name] = await ctx.decodeAudioData(rawBuf.slice(0));
     }
     const src = ctx.createBufferSource();
     src.buffer = decodedWavCache[name];
@@ -1981,10 +2006,7 @@ window.playAudioAsset = async function(name, loop) {
     activePlayers[name] = src;
     src.start(0);
   } catch (e) {
-    const a = new Audio(url);
-    a.loop = !!loop;
-    activePlayers[name] = a;
-    a.play().catch(() => {});
+    log('Ошибка звука: ' + e.message, 'err');
   }
 };
 
@@ -2011,11 +2033,13 @@ try {
 const origRunCode = window.runCode;
 if (typeof origRunCode === 'function') {
   window.runCode = async function(e, skipTimeline) {
+    unlockAppAudio();
     const res = await origRunCode.call(this, e);
     if (!skipTimeline && timelineClips.length > 0) playTimelineNow();
     return res;
   };
 }
+
 
 // === ЭКСПОРТ ВИДЕО (iOS Safari + ПК БЕЗ 0 КБ) ===
 let videoMediaRec = null;
@@ -2031,12 +2055,22 @@ function toggleVideoExport() {
       return;
     }
 
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    const { ctx, dest } = getAudioRouting();
+    // Сначала открываем холст на экран, иначе iOS Safari не отдаст кадры из скрытого canvas
+    if (!isLandscape()) {
+      portraitScreen = true;
+      updateLayout();
+    } else if (landscapeMode === 1) {
+      landscapeMode = 0;
+      updateLayout();
+    }
 
-    const canvasStream = canvas.captureStream(30);
+    unlockAppAudio();
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const { dest } = getAudioRouting();
+
+    window._tkEngine.draw();
+    const canvasStream = isIOS ? canvas.captureStream() : canvas.captureStream(30);
     const tracks = [...canvasStream.getVideoTracks()];
-    // На iOS Safari комбинированный аудиопоток из AudioContext даёт 0 КБ, поэтому на iOS пишем чистый видеопоток, а на ПК — со звуком
     if (!isIOS && dest && dest.stream) {
       tracks.push(...dest.stream.getAudioTracks());
     }
@@ -2046,30 +2080,48 @@ function toggleVideoExport() {
     const mimeType = mimeCandidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
 
     videoChunks = [];
-    videoMediaRec = mimeType ? new MediaRecorder(combinedStream, { mimeType }) : new MediaRecorder(combinedStream);
+    videoMediaRec = (!isIOS && mimeType) ? new MediaRecorder(combinedStream, { mimeType }) : new MediaRecorder(combinedStream);
 
     videoMediaRec.ondataavailable = e => {
       if (e.data && e.data.size > 0) videoChunks.push(e.data);
     };
 
-    videoMediaRec.onstop = () => {
+    videoMediaRec.onstop = async () => {
       if (videoRafId) { cancelAnimationFrame(videoRafId); videoRafId = null; }
+      btn.textContent = '🎬 Видео';
+      btn.style.background = '#d97706';
+
       const finalType = videoMediaRec.mimeType || mimeType || 'video/mp4';
       const ext = finalType.includes('webm') ? 'webm' : 'mp4';
+      const fileName = `animation.${ext}`;
       const blob = new Blob(videoChunks, { type: finalType });
+
+      if (blob.size === 0) {
+        log('Не удалось записать кадры видео (0 КБ)', 'err');
+        return;
+      }
+      log(`Видео готово: ${(blob.size / 1024).toFixed(1)} КБ`, 'ok');
+
+      try {
+        const file = new File([blob], fileName, { type: finalType });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: fileName });
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `animation.${ext}`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
-      btn.textContent = '🎬 Видео';
-      btn.style.background = '#d97706';
     };
 
-    // Принудительно обновляем холст каждый кадр, чтобы MediaRecorder не получал пустой поток (0 КБ)
     const keepCanvasAlive = () => {
       if (window._tkEngine && typeof window._tkEngine.draw === 'function') {
         window._tkEngine.draw();
@@ -2078,7 +2130,8 @@ function toggleVideoExport() {
     };
     keepCanvasAlive();
 
-    videoMediaRec.start(100);
+    // Без таймслайса (100) Safari корректно собирает заголовок MP4-контейнера
+    videoMediaRec.start();
     btn.textContent = '⏹ Стоп видео';
     btn.style.background = '#da3633';
     if (typeof window.runCode === 'function') window.runCode();
