@@ -1976,15 +1976,27 @@ function unlockAppAudio() {
   return ctx;
 }
 
-function base64WavToBuffer(dataUrl) {
+function wavDataUrlToAudioBuffer(ctx, dataUrl) {
   const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes.buffer;
+
+  const view = new DataView(bytes.buffer);
+  const sampleRate = view.getUint32(24, true) || ctx.sampleRate;
+  const dataOffset = 44;
+  const sampleCount = Math.max(1, Math.floor((bytes.length - dataOffset) / 2));
+
+  const audioBuf = ctx.createBuffer(1, sampleCount, sampleRate);
+  const ch = audioBuf.getChannelData(0);
+  for (let i = 0; i < sampleCount; i++) {
+    const int16 = view.getInt16(dataOffset + i * 2, true);
+    ch[i] = int16 / 32768.0;
+  }
+  return audioBuf;
 }
 
-window.playAudioAsset = async function(name, loop) {
+window.playAudioAsset = function(name, loop) {
   const url = audioAssets[name];
   if (!url) {
     log('Звук не найден: ' + name, 'err');
@@ -1995,8 +2007,7 @@ window.playAudioAsset = async function(name, loop) {
     const ctx = unlockAppAudio();
     const { dest } = getAudioRouting();
     if (!decodedWavCache[name]) {
-      const rawBuf = base64WavToBuffer(url);
-      decodedWavCache[name] = await ctx.decodeAudioData(rawBuf.slice(0));
+      decodedWavCache[name] = wavDataUrlToAudioBuffer(ctx, url);
     }
     const src = ctx.createBufferSource();
     src.buffer = decodedWavCache[name];
@@ -2009,6 +2020,7 @@ window.playAudioAsset = async function(name, loop) {
     log('Ошибка звука: ' + e.message, 'err');
   }
 };
+
 
 window.stopAudioAsset = function(name) {
   if (name) {
