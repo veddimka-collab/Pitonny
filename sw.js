@@ -1,4 +1,4 @@
-const CACHE_NAME = 'thonny-mini-v23-11';
+const CACHE_NAME = 'thonny-mini-v23-12';
 
 const ASSETS = [
   './',
