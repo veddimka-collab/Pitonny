@@ -2246,14 +2246,17 @@ async function toggleVideoExport() {
       alert('Сборщик MP4 не загрузился. Откройте один раз с интернетом для кэширования.');
       return;
     }
-    const srcCanvas = document.getElementById('tkCanvas');
-    if (!isLandscape()) { portraitScreen = true; updateLayout(); }
-    else if (landscapeMode === 1) { landscapeMode = 0; updateLayout(); }
 
+    btn.textContent = '⏳ Старт...';
+    // Сначала запускаем код, чтобы Canvas получил точные размеры из Python (например, 750x750)
+    if (typeof window.runCode === 'function') {
+      await window.runCode();
+    }
+
+    const srcCanvas = document.getElementById('tkCanvas');
     const { ctx, dest } = getAudioRouting();
     unlockAppAudio();
 
-    // Кодек H.264 требует чётных размеров кадра (кратно 2)
     const w = (srcCanvas.width % 2 === 0) ? srcCanvas.width : srcCanvas.width + 1;
     const h = (srcCanvas.height % 2 === 0) ? srcCanvas.height : srcCanvas.height + 1;
     const offCanvas = document.createElement('canvas');
@@ -2312,6 +2315,7 @@ async function toggleVideoExport() {
 
     mp4RecActive = true;
     mp4StartTime = performance.now();
+    let frameIndex = 0;
     btn.textContent = '⏹ Стоп видео';
     btn.style.background = '#da3633';
 
@@ -2320,19 +2324,20 @@ async function toggleVideoExport() {
       if (window._tkEngine) window._tkEngine.draw();
       offCtx.fillStyle = window._tkEngine ? window._tkEngine.bg : '#ffffff';
       offCtx.fillRect(0, 0, w, h);
-      offCtx.drawImage(srcCanvas, 0, 0);
+      offCtx.drawImage(srcCanvas, 0, 0, w, h);
       const ts = Math.round((performance.now() - mp4StartTime) * 1000);
       const frame = new VideoFrame(offCanvas, { timestamp: ts });
-      mp4VideoEnc.encode(frame);
+      mp4VideoEnc.encode(frame, { keyFrame: frameIndex % 25 === 0 });
       frame.close();
+      frameIndex++;
     };
     captureFrame();
     mp4FrameTimer = setInterval(captureFrame, 40);
-    if (typeof window.runCode === 'function') window.runCode();
   } else {
     await finishMp4Export();
   }
 }
+
 
 async function finishMp4Export() {
   if (!mp4RecActive) return;
