@@ -2344,9 +2344,10 @@ async function toggleVideoExport() {
       offCtx.fillStyle = window._tkEngine ? window._tkEngine.bg : '#ffffff';
       offCtx.fillRect(0, 0, w, h);
       offCtx.drawImage(srcCanvas, 0, 0, w, h);
-      const ts = Math.round((performance.now() - mp4StartTime) * 1000);
-      const frame = new VideoFrame(offCanvas, { timestamp: ts });
+      const ts = frameIndex * 40000;
+      const frame = new VideoFrame(offCanvas, { timestamp: ts, duration: 40000 });
       mp4VideoEnc.encode(frame, { keyFrame: frameIndex % 25 === 0 });
+
       frame.close();
       frameIndex++;
     };
