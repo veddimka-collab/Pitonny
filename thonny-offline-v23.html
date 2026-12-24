@@ -2239,6 +2239,9 @@ let mp4FrameTimer = null;
 let mp4StartTime = 0;
 let mp4AudioSampleOffset = 0;
 
+let mp4SavedFrames = 0;
+let mp4SavedAudio = 0;
+
 async function toggleVideoExport() {
   const btn = document.getElementById('videoBtn');
   if (!mp4RecActive) {
@@ -2248,7 +2251,6 @@ async function toggleVideoExport() {
     }
 
     btn.textContent = '⏳ Старт...';
-    // Сначала запускаем код, чтобы Canvas получил точные размеры из Python (например, 750x750)
     if (typeof window.runCode === 'function') {
       await window.runCode();
     }
@@ -2257,14 +2259,37 @@ async function toggleVideoExport() {
     const { ctx, dest } = getAudioRouting();
     unlockAppAudio();
 
-    const w = (srcCanvas.width % 2 === 0) ? srcCanvas.width : srcCanvas.width + 1;
-    const h = (srcCanvas.height % 2 === 0) ? srcCanvas.height : srcCanvas.height + 1;
+    // Масштабируем до чётных размеров (макс. 720px по стороне для 100% совместимости с H.264 iPhone)
+    const scale = Math.min(1, 720 / Math.max(srcCanvas.width, srcCanvas.height));
+    const w = Math.max(2, Math.floor((srcCanvas.width * scale) / 2) * 2);
+    const h = Math.max(2, Math.floor((srcCanvas.height * scale) / 2) * 2);
     const offCanvas = document.createElement('canvas');
     offCanvas.width = w; offCanvas.height = h;
     const offCtx = offCanvas.getContext('2d');
 
-    const hasAudio = typeof AudioEncoder !== 'undefined' && ctx && dest;
+    // Подбираем рабочий профиль H.264 для iOS Safari
+    const vCodecs = ['avc1.640028', 'avc1.4d002a', 'avc1.42e01f', 'avc1.42001f'];
+    let vCfg = null;
+    for (const codec of vCodecs) {
+      const test = { codec, width: w, height: h, bitrate: 1_500_000, framerate: 25 };
+      const sup = await VideoEncoder.isConfigSupported(test).catch(() => ({ supported: false }));
+      if (sup.supported) { vCfg = test; break; }
+    }
+    if (!vCfg) {
+      log('Кодек H.264 не поддерживается для ' + w + 'x' + h, 'err');
+      btn.textContent = '🎬 Видео';
+      return;
+    }
+
+    // Проверяем поддержку AAC-аудиокодека в Safari
+    let hasAudio = false;
     const sampleRate = ctx ? ctx.sampleRate : 44100;
+    if (typeof AudioEncoder !== 'undefined' && ctx && dest) {
+      const aSup = await AudioEncoder.isConfigSupported({
+        codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 96000
+      }).catch(() => ({ supported: false }));
+      hasAudio = !!aSup.supported;
+    }
 
     mp4Muxer = new Mp4Muxer.Muxer({
       target: new Mp4Muxer.ArrayBufferTarget(),
@@ -2273,20 +2298,18 @@ async function toggleVideoExport() {
       fastStart: 'in-memory'
     });
 
+    mp4SavedFrames = 0;
+    mp4SavedAudio = 0;
+
     mp4VideoEnc = new VideoEncoder({
-      output: (chunk, meta) => mp4Muxer.addVideoChunk(chunk, meta),
+      output: (chunk, meta) => { mp4SavedFrames++; mp4Muxer.addVideoChunk(chunk, meta); },
       error: e => log('Ошибка видеокодека: ' + e.message, 'err')
     });
-    mp4VideoEnc.configure({
-      codec: 'avc1.42001f',
-      width: w, height: h,
-      bitrate: 1_500_000,
-      framerate: 25
-    });
+    mp4VideoEnc.configure(vCfg);
 
     if (hasAudio) {
       mp4AudioEnc = new AudioEncoder({
-        output: (chunk, meta) => mp4Muxer.addAudioChunk(chunk, meta),
+        output: (chunk, meta) => { mp4SavedAudio++; mp4Muxer.addAudioChunk(chunk, meta); },
         error: e => log('Ошибка аудиокодека: ' + e.message, 'err')
       });
       mp4AudioEnc.configure({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 96000 });
@@ -2298,12 +2321,8 @@ async function toggleVideoExport() {
         const copy = new Float32Array(input.length);
         copy.set(input);
         const ad = new AudioData({
-          format: 'f32-planar',
-          sampleRate,
-          numberOfFrames: copy.length,
-          numberOfChannels: 1,
-          timestamp: Math.round((mp4AudioSampleOffset / sampleRate) * 1_000_000),
-          data: copy
+          format: 'f32-planar', sampleRate, numberOfFrames: copy.length, numberOfChannels: 1,
+          timestamp: Math.round((mp4AudioSampleOffset / sampleRate) * 1_000_000), data: copy
         });
         mp4AudioSampleOffset += copy.length;
         mp4AudioEnc.encode(ad);
@@ -2338,7 +2357,6 @@ async function toggleVideoExport() {
   }
 }
 
-
 async function finishMp4Export() {
   if (!mp4RecActive) return;
   mp4RecActive = false;
@@ -2358,8 +2376,8 @@ async function finishMp4Export() {
   btn.textContent = '🎬 Видео';
   btn.style.background = '#d97706';
 
-  if (blob.size === 0) { log('Пустой MP4-файл (0 КБ)', 'err'); return; }
-  log(`MP4 со звуком готов: ${(blob.size / 1024).toFixed(1)} КБ`, 'ok');
+  log(`MP4 готов: ${(blob.size / 1024).toFixed(1)} КБ (кадров: ${mp4SavedFrames}, звук: ${mp4SavedAudio})`, 'ok');
+  if (mp4SavedFrames === 0) return;
 
   const fileName = 'animation.mp4';
   try {
