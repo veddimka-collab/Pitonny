@@ -28,15 +28,19 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const isLib = e.request.url.includes('jsdelivr.net') || e.request.url.includes('unpkg.com');
   e.respondWith(
-    caches.match(e.request).then((cached) => {
+    caches.match(e.request, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
+      if (e.request.mode === 'navigate') {
+        return fetch(e.request).catch(() => caches.match('./thonny-offline-v23.html'));
+      }
       return fetch(e.request).then((resp) => {
         if (resp && (resp.status === 200 || resp.type === 'opaque')) {
           const clone = resp.clone();
           caches.open(isLib ? LIBS_CACHE : APP_CACHE).then((c) => c.put(e.request, clone));
         }
         return resp;
-      }).catch(() => caches.match('./thonny-offline-v23.html'));
+      }).catch(() => new Response('', { status: 408 }));
     })
   );
 });
+
