@@ -2270,8 +2270,6 @@ window.playAudioAsset = function(name, loop) {
 };
 
 
-let hasMp4Audio = false;
-
 async function toggleVideoExport() {
   const btn = document.getElementById('videoBtn');
   if (!mp4RecActive) {
@@ -2284,14 +2282,6 @@ async function toggleVideoExport() {
     const { ctx } = getAudioRouting();
     unlockAppAudio();
 
-    const sampleRate = ctx ? ctx.sampleRate : 44100;
-    hasMp4Audio = false;
-    if (typeof AudioEncoder !== 'undefined') {
-      const aSup = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 128000 }).catch(() => ({ supported: false }));
-      hasMp4Audio = !!aSup.supported;
-    }
-
-    // Сначала запускаем код (чтобы Canvas получил размеры 750x750), но сразу ловим события звука
     mp4SoundEvents = [];
     mp4StartTime = performance.now();
     if (typeof window.runCode === 'function') await window.runCode();
@@ -2313,10 +2303,11 @@ async function toggleVideoExport() {
     }
     if (!vCfg) { log('Кодек H.264 не поддерживается', 'err'); btn.textContent = '🎬 Видео'; return; }
 
+    const sampleRate = ctx ? ctx.sampleRate : 44100;
     mp4Muxer = new Mp4Muxer.Muxer({
       target: new Mp4Muxer.ArrayBufferTarget(),
       video: { codec: 'avc', width: w, height: h },
-      audio: hasMp4Audio ? { codec: 'aac', numberOfChannels: 1, sampleRate } : undefined,
+      audio: { codec: 'pcm-s16', numberOfChannels: 1, sampleRate },
       fastStart: 'in-memory'
     });
 
@@ -2358,7 +2349,6 @@ async function finishMp4Export() {
   mp4StartTime = 0;
   if (mp4FrameTimer) { clearInterval(mp4FrameTimer); mp4FrameTimer = null; }
   const btn = document.getElementById('videoBtn');
-
   btn.textContent = '⏳ Сборка...';
 
   const { ctx } = getAudioRouting();
@@ -2369,61 +2359,43 @@ async function finishMp4Export() {
   try {
     if (mp4VideoEnc && mp4VideoEnc.state === 'configured') await mp4VideoEnc.flush();
 
-    if (hasMp4Audio) {
-      const mix = new Float32Array(totalSamples);
-      for (const ev of mp4SoundEvents) {
-        const url = audioAssets[ev.name];
-        if (!url) continue;
-        const buf = decodedWavCache[ev.name] || wavDataUrlToAudioBuffer(ctx, url);
-        const sData = buf.getChannelData(0);
-        const startIdx = Math.floor(ev.startSec * sampleRate);
-        for (let i = 0; i < sData.length && (startIdx + i) < totalSamples; i++) {
-          mix[startIdx + i] = Math.max(-1, Math.min(1, mix[startIdx + i] + sData[i]));
-        }
+    const mix = new Float32Array(totalSamples);
+    for (const ev of mp4SoundEvents) {
+      const url = audioAssets[ev.name];
+      if (!url) continue;
+      const buf = decodedWavCache[ev.name] || wavDataUrlToAudioBuffer(ctx, url);
+      const sData = buf.getChannelData(0);
+      const startIdx = Math.floor(ev.startSec * sampleRate);
+      for (let i = 0; i < sData.length && (startIdx + i) < totalSamples; i++) {
+        mix[startIdx + i] = Math.max(-1, Math.min(1, mix[startIdx + i] + sData[i]));
       }
-      for (const clip of timelineClips) {
-        const inData = clip.buffer.getChannelData(0);
-        const sIdx = Math.floor(clip.trimStart * inData.length);
-        const eIdx = Math.floor(clip.trimEnd * inData.length);
-        const destStart = Math.floor(clip.offset * sampleRate);
-        for (let i = sIdx, j = destStart; i < eIdx && j < totalSamples; i++, j++) {
-          mix[j] = Math.max(-1, Math.min(1, mix[j] + inData[i]));
-        }
-      }
-
-      const asc = sampleRate === 48000 ? new Uint8Array([0x11, 0x88]) : new Uint8Array([0x12, 0x08]);
-
-      let sentMeta = false;
-      const aEnc = new AudioEncoder({
-        output: (chunk, meta) => {
-          mp4SavedAudio++;
-          if (!sentMeta) {
-            sentMeta = true;
-            const fixed = (meta && meta.decoderConfig && meta.decoderConfig.description) ? meta : { decoderConfig: { codec: 'mp4a.40.2', sampleRate, numberOfChannels: 1, description: asc } };
-            mp4Muxer.addAudioChunk(chunk, fixed);
-          } else mp4Muxer.addAudioChunk(chunk, meta);
-        },
-        error: e => log('Ошибка аудиокодека: ' + e.message, 'err')
-      });
-      aEnc.configure({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 128000 });
-      const step = 1024;
-      for (let off = 0; off < totalSamples; off += step) {
-        const slice = mix.subarray(off, Math.min(off + step, totalSamples));
-        const copy = new Float32Array(slice.length);
-        copy.set(slice);
-        const ad = new AudioData({ format: 'f32-planar', sampleRate, numberOfFrames: copy.length, numberOfChannels: 1, timestamp: Math.round((off / sampleRate) * 1_000_000), data: copy });
-        aEnc.encode(ad);
-        ad.close();
-      }
-      await aEnc.flush();
     }
+    for (const clip of timelineClips) {
+      const inData = clip.buffer.getChannelData(0);
+      const sIdx = Math.floor(clip.trimStart * inData.length);
+      const eIdx = Math.floor(clip.trimEnd * inData.length);
+      const destStart = Math.floor(clip.offset * sampleRate);
+      for (let i = sIdx, j = destStart; i < eIdx && j < totalSamples; i++, j++) {
+        mix[j] = Math.max(-1, Math.min(1, mix[j] + inData[i]));
+      }
+    }
+
+    // Кодируем чистый 16-бит PCM прямо в MP4 без AudioEncoder (работает на 100% в iOS Safari)
+    const pcmBytes = new Uint8Array(totalSamples * 2);
+    const view = new DataView(pcmBytes.buffer);
+    for (let i = 0; i < totalSamples; i++) {
+      const s = Math.max(-1, Math.min(1, mix[i]));
+      view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+    mp4Muxer.addAudioChunkRaw(pcmBytes, 'key', 0, Math.round(totalSec * 1_000_000));
+    mp4SavedAudio = totalSamples;
     mp4Muxer.finalize();
   } catch (e) { log('Ошибка сборки MP4: ' + e.message, 'err'); }
 
   const blob = new Blob([mp4Muxer.target.buffer], { type: 'video/mp4' });
   btn.textContent = '🎬 Видео';
   btn.style.background = '#d97706';
-  log(`MP4 готов: ${(blob.size / 1024).toFixed(1)} КБ (кадров: ${mp4SavedFrames}, звук: ${mp4SavedAudio})`, 'ok');
+  log(`MP4 со звуком готов: ${(blob.size / 1024).toFixed(1)} КБ (кадров: ${mp4SavedFrames})`, 'ok');
   if (mp4SavedFrames === 0) return;
 
   const fileName = 'animation.mp4';
@@ -2441,6 +2413,7 @@ async function finishMp4Export() {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+
 
 
 const origStopCode = window.stopCode;
