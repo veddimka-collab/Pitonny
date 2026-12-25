@@ -2263,11 +2263,14 @@ let mp4SoundEvents = [];
 
 const origPlayAudioAssetForMp4 = window.playAudioAsset;
 window.playAudioAsset = function(name, loop) {
-  if (mp4RecActive) {
-    mp4SoundEvents.push({ name, startSec: (performance.now() - mp4StartTime) / 1000, loop: !!loop });
+  if (mp4RecActive || mp4StartTime > 0) {
+    mp4SoundEvents.push({ name, startSec: Math.max(0, (performance.now() - mp4StartTime) / 1000), loop: !!loop });
   }
   return origPlayAudioAssetForMp4.apply(this, arguments);
 };
+
+
+let hasMp4Audio = false;
 
 async function toggleVideoExport() {
   const btn = document.getElementById('videoBtn');
@@ -2278,12 +2281,22 @@ async function toggleVideoExport() {
     }
 
     btn.textContent = '⏳ Старт...';
-    if (typeof window.runCode === 'function') await window.runCode();
-
-    const srcCanvas = document.getElementById('tkCanvas');
     const { ctx } = getAudioRouting();
     unlockAppAudio();
 
+    const sampleRate = ctx ? ctx.sampleRate : 44100;
+    hasMp4Audio = false;
+    if (typeof AudioEncoder !== 'undefined') {
+      const aSup = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 128000 }).catch(() => ({ supported: false }));
+      hasMp4Audio = !!aSup.supported;
+    }
+
+    // Сначала запускаем код (чтобы Canvas получил размеры 750x750), но сразу ловим события звука
+    mp4SoundEvents = [];
+    mp4StartTime = performance.now();
+    if (typeof window.runCode === 'function') await window.runCode();
+
+    const srcCanvas = document.getElementById('tkCanvas');
     const scale = Math.min(1, 720 / Math.max(srcCanvas.width, srcCanvas.height));
     const w = Math.max(2, Math.floor((srcCanvas.width * scale) / 2) * 2);
     const h = Math.max(2, Math.floor((srcCanvas.height * scale) / 2) * 2);
@@ -2300,24 +2313,15 @@ async function toggleVideoExport() {
     }
     if (!vCfg) { log('Кодек H.264 не поддерживается', 'err'); btn.textContent = '🎬 Видео'; return; }
 
-    const sampleRate = ctx ? ctx.sampleRate : 44100;
-    let hasAudio = false;
-    if (typeof AudioEncoder !== 'undefined') {
-      const aSup = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 128000 }).catch(() => ({ supported: false }));
-      hasAudio = !!aSup.supported;
-    }
-
     mp4Muxer = new Mp4Muxer.Muxer({
       target: new Mp4Muxer.ArrayBufferTarget(),
       video: { codec: 'avc', width: w, height: h },
-      audio: hasAudio ? { codec: 'aac', numberOfChannels: 1, sampleRate } : undefined,
+      audio: hasMp4Audio ? { codec: 'aac', numberOfChannels: 1, sampleRate } : undefined,
       fastStart: 'in-memory'
     });
 
     mp4SavedFrames = 0;
     mp4SavedAudio = 0;
-    mp4SoundEvents = [];
-    mp4StartTime = performance.now();
 
     mp4VideoEnc = new VideoEncoder({
       output: (chunk, meta) => { mp4SavedFrames++; mp4Muxer.addVideoChunk(chunk, meta); },
@@ -2326,11 +2330,9 @@ async function toggleVideoExport() {
     mp4VideoEnc.configure(vCfg);
 
     mp4RecActive = true;
-    mp4StartTime = performance.now();
     let frameIndex = 0;
     btn.textContent = '⏹ Стоп видео';
     btn.style.background = '#da3633';
-
 
     const captureFrame = () => {
       if (!mp4RecActive || !mp4VideoEnc || mp4VideoEnc.state !== 'configured') return;
@@ -2353,8 +2355,10 @@ async function toggleVideoExport() {
 async function finishMp4Export() {
   if (!mp4RecActive) return;
   mp4RecActive = false;
+  mp4StartTime = 0;
   if (mp4FrameTimer) { clearInterval(mp4FrameTimer); mp4FrameTimer = null; }
   const btn = document.getElementById('videoBtn');
+
   btn.textContent = '⏳ Сборка...';
 
   const { ctx } = getAudioRouting();
@@ -2365,9 +2369,8 @@ async function finishMp4Export() {
   try {
     if (mp4VideoEnc && mp4VideoEnc.state === 'configured') await mp4VideoEnc.flush();
 
-    if (typeof AudioEncoder !== 'undefined' && mp4Muxer.audio) {
+    if (hasMp4Audio) {
       const mix = new Float32Array(totalSamples);
-      // 1. Добавляем звуки, вызванные через tk.play_sound(...)
       for (const ev of mp4SoundEvents) {
         const url = audioAssets[ev.name];
         if (!url) continue;
@@ -2378,7 +2381,6 @@ async function finishMp4Export() {
           mix[startIdx + i] = Math.max(-1, Math.min(1, mix[startIdx + i] + sData[i]));
         }
       }
-      // 2. Добавляем клипы с монтажного стола (если есть несохранённая дорожка)
       for (const clip of timelineClips) {
         const inData = clip.buffer.getChannelData(0);
         const sIdx = Math.floor(clip.trimStart * inData.length);
@@ -2390,6 +2392,7 @@ async function finishMp4Export() {
       }
 
       const asc = sampleRate === 48000 ? new Uint8Array([0x11, 0x88]) : new Uint8Array([0x12, 0x08]);
+
       let sentMeta = false;
       const aEnc = new AudioEncoder({
         output: (chunk, meta) => {
