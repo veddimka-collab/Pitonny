@@ -2330,11 +2330,25 @@ async function toggleVideoExport() {
     mp4VideoEnc.configure(vCfg);
 
     if (hasAudio) {
+      // Стандартный заголовок AAC-LC (AudioSpecificConfig) для 48000 Гц (0x11, 0x88) или 44100 Гц (0x12, 0x08)
+      const asc = sampleRate === 48000 ? new Uint8Array([0x11, 0x88]) : new Uint8Array([0x12, 0x08]);
+      let sentAudioMeta = false;
       mp4AudioEnc = new AudioEncoder({
-        output: (chunk, meta) => { mp4SavedAudio++; mp4Muxer.addAudioChunk(chunk, meta); },
+        output: (chunk, meta) => {
+          mp4SavedAudio++;
+          if (!sentAudioMeta) {
+            sentAudioMeta = true;
+            const fixedMeta = (meta && meta.decoderConfig && meta.decoderConfig.description)
+              ? meta
+              : { decoderConfig: { codec: 'mp4a.40.2', sampleRate, numberOfChannels: 1, description: asc } };
+            mp4Muxer.addAudioChunk(chunk, fixedMeta);
+          } else {
+            mp4Muxer.addAudioChunk(chunk, meta);
+          }
+        },
         error: e => log('Ошибка аудиокодека: ' + e.message, 'err')
       });
-      mp4AudioEnc.configure({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 96000 });
+      mp4AudioEnc.configure({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 128000 });
       mp4AudioSampleOffset = 0;
       mp4AudioNode = ctx.createScriptProcessor(4096, 1, 1);
       mp4AudioNode.onaudioprocess = (ev) => {
@@ -2353,6 +2367,7 @@ async function toggleVideoExport() {
       dest.connect(mp4AudioNode);
       mp4AudioNode.connect(ctx.destination);
     }
+
 
     mp4RecActive = true;
     mp4StartTime = performance.now();
