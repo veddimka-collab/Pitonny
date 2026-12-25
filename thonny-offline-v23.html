@@ -2326,12 +2326,11 @@ async function toggleVideoExport() {
     mp4VideoEnc.configure(vCfg);
 
     mp4RecActive = true;
-    // Перезапускаем код уже внутри активной записи, чтобы поймать все вызовы tk.play_sound
-    if (typeof window.runCode === 'function') window.runCode();
-
+    mp4StartTime = performance.now();
     let frameIndex = 0;
     btn.textContent = '⏹ Стоп видео';
     btn.style.background = '#da3633';
+
 
     const captureFrame = () => {
       if (!mp4RecActive || !mp4VideoEnc || mp4VideoEnc.state !== 'configured') return;
