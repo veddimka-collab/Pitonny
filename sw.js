@@ -1,4 +1,4 @@
-const APP_CACHE = 'thonny-mini-v23-18';
+const APP_CACHE = 'thonny-mini-v23-19';
 const LIBS_CACHE = 'thonny-libs-v1';
 
 const MUXER_URL = 'https://' + 'cdn.' + 'jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js';
