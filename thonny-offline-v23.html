@@ -1301,9 +1301,12 @@ async function initPyodide() {
     return;
   }
 
-  try {
+    try {
     log(navigator.onLine ? "Загрузка ядра Python (~15 МБ)..." : "Распаковка Python из кэша...");
     pyodide = await loadPyodide({ indexURL: baseUrl });
+    if (navigator.onLine && "caches" in window) {
+      warmOfflineCache(baseUrl);
+    }
     clearLog();
     log("Python 3.12 готов! Нажмите ▶ Пуск", "ok");
     runBtn.disabled = false;
@@ -1312,6 +1315,25 @@ async function initPyodide() {
     log("Ошибка запуска Python: " + e.message, "err");
   }
 }
+
+async function warmOfflineCache(baseUrl) {
+  try {
+    const cache = await caches.open("thonny-libs-v1");
+    const files = [
+      baseUrl + "pyodide.js",
+      baseUrl + "pyodide.asm.js",
+      baseUrl + "pyodide.asm.wasm",
+      baseUrl + "python_stdlib.zip",
+      baseUrl + "pyodide-lock.json",
+      _muxUrl
+    ];
+    for (const url of files) {
+      const hit = await cache.match(url);
+      if (!hit) await cache.add(url).catch(() => {});
+    }
+  } catch (e) {}
+}
+
 
 const TK_SHIM_PY = `
 import sys, types, js
