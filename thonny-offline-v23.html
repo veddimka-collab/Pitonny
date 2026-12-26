@@ -1930,7 +1930,17 @@ function updateTimelineStatus() {
   document.getElementById('recStatus').textContent = `Дор ${trk} | Сдвиг: ${clip.offset.toFixed(1)}с | Всего: ${getTotalTimelineDuration().toFixed(1)}с`;
 }
 
-// === БЛОК Б-1: ВОЛНА (3 ДОРОЖКИ) И УПРАВЛЕНИЕ ТАЙМЛАЙНОМ ===
+// === БЛОК Б-1: ВОЛНА (3 ДОРОЖКИ), ПРОКРУТКА И УПРАВЛЕНИЕ ТАЙМЛАЙНОМ ===
+let timelineScrollSec = 0;
+
+function getTimelineViewWindow() {
+  const maxEnd = Math.max(getTotalTimelineDuration() + 1.0, 4.0);
+  const viewSpan = Math.min(maxEnd, 6.0);
+  const maxScroll = Math.max(0, maxEnd - viewSpan);
+  timelineScrollSec = Math.max(0, Math.min(maxScroll, timelineScrollSec));
+  return { viewSpan, maxEnd, maxScroll };
+}
+
 function drawWave() {
   const c = document.getElementById('waveCanvas');
   if (!c) return;
@@ -1945,14 +1955,12 @@ function drawWave() {
   const trackStrokes = ['#a371f7', '#58a6ff', '#3fb950'];
   const waveColors = ['#d2a8ff', '#79c0ff', '#56d364'];
 
-  // Фон линейки времени сверху
   ctx.fillStyle = '#161b22';
   ctx.fillRect(0, 0, w, rulerH);
   ctx.strokeStyle = '#30363d';
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(0, rulerH); ctx.lineTo(w, rulerH); ctx.stroke();
 
-  // Подсветка активной дорожки и разделители 3 дорожек
   ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
   ctx.fillRect(0, rulerH + activeAudioTrack * trackH, w, trackH);
   ctx.strokeStyle = '#21262d';
@@ -1961,22 +1969,25 @@ function drawWave() {
     ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(w, ty); ctx.stroke();
   }
 
-  const totalSec = Math.max(getTotalTimelineDuration() + 0.5, 2.0);
-  const pxPerSec = w / totalSec;
+  const { viewSpan } = getTimelineViewWindow();
+  const pxPerSec = w / viewSpan;
+  const startSec = timelineScrollSec;
+  const endSec = startSec + viewSpan;
 
-  // Деления шкалы времени (каждые 0.5с) и подписи секунд
   ctx.font = '10px monospace';
   ctx.textBaseline = 'top';
-  for (let half = 0; half <= totalSec * 2; half++) {
+  const firstHalf = Math.floor(startSec * 2);
+  const lastHalf = Math.ceil(endSec * 2);
+  for (let half = firstHalf; half <= lastHalf; half++) {
     const secVal = half * 0.5;
-    const gx = secVal * pxPerSec;
+    const gx = (secVal - startSec) * pxPerSec;
     const isFullSec = half % 2 === 0;
     ctx.strokeStyle = isFullSec ? '#484f58' : '#21262d';
     ctx.beginPath();
     ctx.moveTo(gx, isFullSec ? 4 : 11);
     ctx.lineTo(gx, isFullSec ? h : rulerH);
     ctx.stroke();
-    if (isFullSec && gx < w - 16) {
+    if (isFullSec && gx >= -10 && gx < w - 14) {
       ctx.fillStyle = '#8b949e';
       ctx.fillText(secVal + 's', gx + 2, 2);
     }
@@ -1988,8 +1999,9 @@ function drawWave() {
     const y0 = rulerH + t * trackH + 1;
     const ch = trackH - 2;
     const dur = getClipDuration(clip);
-    const x = clip.offset * pxPerSec;
+    const x = (clip.offset - startSec) * pxPerSec;
     const cw = Math.max(4, dur * pxPerSec);
+    if (x + cw < 0 || x > w) continue;
 
     ctx.fillStyle = isSel ? trackFills[t] : 'rgba(48, 54, 61, 0.45)';
     ctx.fillRect(x, y0, cw, ch);
@@ -2006,6 +2018,7 @@ function drawWave() {
 
     ctx.fillStyle = isSel ? waveColors[t] : '#8b949e';
     for (let i = 0; i < cw; i++) {
+      if (x + i < 0 || x + i > w) continue;
       let min = 1.0, max = -1.0;
       const base = startIdx + Math.floor((i / cw) * span);
       for (let j = 0; j < step; j++) {
@@ -2017,33 +2030,37 @@ function drawWave() {
     }
   }
 
-  // Плейхед-курсор с треугольной «шапкой» на линейке
-  const cx = timelineCursorSec * pxPerSec;
-  ctx.fillStyle = '#f0883e';
-  ctx.beginPath();
-  ctx.moveTo(cx - 5, 0); ctx.lineTo(cx + 5, 0); ctx.lineTo(cx, 8);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#f0883e';
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+  const cx = (timelineCursorSec - startSec) * pxPerSec;
+  if (cx >= -6 && cx <= w + 6) {
+    ctx.fillStyle = '#f0883e';
+    ctx.beginPath();
+    ctx.moveTo(cx - 5, 0); ctx.lineTo(cx + 5, 0); ctx.lineTo(cx, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#f0883e';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+  }
 }
 
 (function initWaveInteractions() {
   const c = document.getElementById('waveCanvas');
   if (!c) return;
-  let draggingPlayhead = false;
+  let dragMode = null; // 'playhead' | 'clip' | 'pan'
+  let panStartClientX = 0;
+  let panOrigScroll = 0;
 
   const getPosFromEvent = (e) => {
     const rect = c.getBoundingClientRect();
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    const totalSec = Math.max(getTotalTimelineDuration() + 0.5, 2.0);
-    const sec = Math.max(0, Math.min(totalSec, ((clientX - rect.left) / rect.width) * totalSec));
+    const { viewSpan, maxEnd } = getTimelineViewWindow();
+    const relX = Math.max(0, Math.min(rect.width, clientX - rect.left));
+    const sec = Math.max(0, Math.min(maxEnd, timelineScrollSec + (relX / rect.width) * viewSpan));
     const relY = clientY - rect.top;
     const rulerH = 18;
     const trackIdx = Math.max(0, Math.min(2, Math.floor(((relY - rulerH) / Math.max(1, rect.height - rulerH)) * 3)));
-    return { sec, relY, rulerH, trackIdx };
+    return { clientX, rectWidth: rect.width, sec, relY, rulerH, trackIdx };
   };
 
   const onDown = (e) => {
@@ -2052,55 +2069,73 @@ function drawWave() {
     isTimelinePaused = true;
     updatePauseBtnUI();
 
-    const { sec, relY, rulerH, trackIdx } = getPosFromEvent(e);
+    const { clientX, sec, relY, rulerH, trackIdx } = getPosFromEvent(e);
 
-    // Если нажали ниже линейки времени — ищем клип под пальцем
-    const hit = relY > rulerH
-      ? [...timelineClips].reverse().find(cl => (cl.track || 0) === trackIdx && sec >= cl.offset && sec <= cl.offset + getClipDuration(cl))
-      : null;
+    if (relY <= rulerH) {
+      timelineCursorSec = sec;
+      seekTargetSec = sec;
+      dragMode = 'playhead';
+      document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с`;
+      drawWave();
+      return;
+
+    }
+
+    const hit = [...timelineClips].reverse().find(cl =>
+      (cl.track || 0) === trackIdx && sec >= cl.offset && sec <= cl.offset + getClipDuration(cl)
+    );
 
     if (hit) {
-      // Двигаем только сам клип — курсор остаётся на своём месте!
       selectedClipId = hit.id;
       selectAudioTrack(trackIdx);
       syncSlidersToClip();
-      draggingClip = true;
-      draggingPlayhead = false;
+      dragMode = 'clip';
       dragStartX = sec;
       dragOrigOffset = hit.offset;
       updateTimelineStatus();
     } else {
-      // Нажали по линейке сверху или в пустое место — двигаем курсор
-      timelineCursorSec = sec;
-      draggingClip = false;
-      draggingPlayhead = true;
-      if (relY > rulerH) selectAudioTrack(trackIdx);
-      document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с`;
+      selectAudioTrack(trackIdx);
+      dragMode = 'pan';
+      panStartClientX = clientX;
+      panOrigScroll = timelineScrollSec;
+      document.getElementById('recStatus').textContent = `Прокрутка: ${timelineScrollSec.toFixed(1)}с`;
     }
     drawWave();
   };
 
   const onMove = (e) => {
-    if (!draggingClip && !draggingPlayhead) return;
-    const { sec, trackIdx } = getPosFromEvent(e);
-    if (draggingPlayhead) {
+    if (!dragMode) return;
+    const { clientX, rectWidth, sec, trackIdx } = getPosFromEvent(e);
+    if (dragMode === 'playhead') {
       timelineCursorSec = sec;
+      seekTargetSec = sec;
       document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с`;
       drawWave();
       return;
+
     }
-    const clip = getSelectedClip();
-    if (!clip) return;
-    clip.offset = Math.max(0, Math.round((dragOrigOffset + (sec - dragStartX)) * 50) / 50);
-    if (clip.track !== trackIdx) {
-      clip.track = trackIdx;
-      selectAudioTrack(trackIdx);
+    if (dragMode === 'pan') {
+      const { viewSpan, maxScroll } = getTimelineViewWindow();
+      const deltaSec = ((panStartClientX - clientX) / Math.max(1, rectWidth)) * viewSpan;
+      timelineScrollSec = Math.max(0, Math.min(maxScroll, panOrigScroll + deltaSec));
+      document.getElementById('recStatus').textContent = `Прокрутка: ${timelineScrollSec.toFixed(1)}с`;
+      drawWave();
+      return;
     }
-    updateTimelineStatus();
-    drawWave();
+    if (dragMode === 'clip') {
+      const clip = getSelectedClip();
+      if (!clip) return;
+      clip.offset = Math.max(0, Math.round((dragOrigOffset + (sec - dragStartX)) * 50) / 50);
+      if (clip.track !== trackIdx) {
+        clip.track = trackIdx;
+        selectAudioTrack(trackIdx);
+      }
+      updateTimelineStatus();
+      drawWave();
+    }
   };
 
-  const onUp = () => { draggingClip = false; draggingPlayhead = false; };
+  const onUp = () => { dragMode = null; };
 
   c.addEventListener('mousedown', onDown);
   window.addEventListener('mousemove', onMove);
@@ -2109,6 +2144,7 @@ function drawWave() {
   c.addEventListener('touchmove', onMove, { passive: true });
   c.addEventListener('touchend', onUp);
 })();
+
 
 
 
@@ -2194,16 +2230,74 @@ function playTimelineNow(fromSec = 0) {
   timelineRafId = requestAnimationFrame(tickPlayhead);
 }
 
+let seekTargetSec = null;
+
+function seekAnimationTo(targetSec) {
+  if (!pyodide || typeof origRunCode !== 'function') return;
+  const targetMs = Math.max(0, Math.round(targetSec * 1000));
+  const origSchedule = window._tkSchedule;
+  const origPlay = window.playAudioAsset;
+  const origDraw = window._tkEngine ? window._tkEngine.draw.bind(window._tkEngine) : null;
+
+  let virtualTime = 0;
+  const queue = [];
+
+  window._tkSchedule = (ms, cbId, gen) => {
+    if (gen !== window.runGeneration) return;
+    queue.push({ time: virtualTime + Math.max(0, ms), cbId, gen });
+    queue.sort((a, b) => a.time - b.time);
+  };
+  window.playAudioAsset = () => {};
+  if (origDraw) window._tkEngine.draw = () => {};
+
+  origRunCode(null).then(() => {
+    const myGen = window.runGeneration;
+    let steps = 0;
+    while (queue.length > 0 && queue[0].time <= targetMs && steps < 5000 && myGen === window.runGeneration) {
+      const ev = queue.shift();
+      virtualTime = ev.time;
+      steps++;
+      try {
+        pyodide.runPython(`_tk_run_cb(${ev.cbId})`);
+      } catch (err) {
+        break;
+      }
+    }
+
+    window._tkSchedule = origSchedule;
+    window.playAudioAsset = origPlay;
+    if (origDraw) {
+      window._tkEngine.draw = origDraw;
+      window._tkEngine.draw();
+    }
+
+    const remaining = queue.splice(0);
+    for (const ev of remaining) {
+      if (ev.gen === window.runGeneration) {
+        window._tkSchedule(Math.max(1, ev.time - targetMs), ev.cbId, ev.gen);
+      }
+    }
+  });
+}
+
 function toggleTimelinePause() {
   if (!timelineClips.length && !isRunning) return;
   if (isTimelinePlaying || (isRunning && !isTkPaused)) {
     stopTimelinePlayback(false);
     pauseTkTimers();
     isTimelinePaused = true;
+    seekTargetSec = null;
     updatePauseBtnUI();
     document.getElementById('recStatus').textContent = `Пауза: ${timelineCursorSec.toFixed(2)}с`;
   } else if (isTimelinePaused || isTkPaused) {
-    resumeTkTimers();
+    if (seekTargetSec !== null) {
+      const target = seekTargetSec;
+      seekTargetSec = null;
+      isTkPaused = false;
+      seekAnimationTo(target);
+    } else {
+      resumeTkTimers();
+    }
     if (timelineClips.length) playTimelineNow(timelineCursorSec);
     else {
       isTimelinePaused = false;
@@ -2212,14 +2306,28 @@ function toggleTimelinePause() {
   }
 }
 
-
 function previewTimeline() {
-  playTimelineNow(isTimelinePaused ? timelineCursorSec : 0);
+  const startFrom = isTimelinePaused ? timelineCursorSec : 0;
+  if (isTimelinePaused && seekTargetSec !== null) {
+    const target = seekTargetSec;
+    seekTargetSec = null;
+    isTkPaused = false;
+    seekAnimationTo(target);
+  }
+  playTimelineNow(startFrom);
 }
 
 function previewWithAnim() {
+  if (isTimelinePaused && timelineCursorSec > 0.05) {
+    seekTargetSec = null;
+    isTkPaused = false;
+    seekAnimationTo(timelineCursorSec);
+    if (timelineClips.length) playTimelineNow(timelineCursorSec);
+    return;
+  }
   if (typeof window.runCode === 'function') window.runCode();
 }
+
 
 // === БЛОК Б-2: СОХРАНЕНИЕ WAV И ЭКСПОРТ ВИДЕО ===
 function renderTimelineToBuffer() {
