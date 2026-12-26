@@ -952,9 +952,17 @@ photoBtn.addEventListener("click", () => document.getElementById("fileInput").cl
 savePyBtn.addEventListener("click", saveAsPy);
 clearBtn.addEventListener("click", clearCurrent);
 
+const landscapeMql = window.matchMedia ? window.matchMedia("(orientation: landscape)") : null;
+
 function isLandscape() {
+  if (landscapeMql) return landscapeMql.matches;
   return window.innerWidth > window.innerHeight;
 }
+
+if (landscapeMql && landscapeMql.addEventListener) {
+  landscapeMql.addEventListener("change", () => setTimeout(updateLayout, 50));
+}
+
 
 function updateKeyboardState() {
   const vv = window.visualViewport;
@@ -2213,9 +2221,13 @@ function drawWave() {
   window.addEventListener('mouseup', onUp);
   c.addEventListener('touchstart', onDown, { passive: false });
   c.addEventListener('touchmove', onMove, { passive: false });
+  document.addEventListener('touchmove', (e) => {
+    if (dragMode && e.cancelable) e.preventDefault();
+  }, { passive: false });
   c.addEventListener('touchend', onUp);
   c.addEventListener('touchcancel', onUp);
 })();
+
 
 let timelineRafId = null;
 let timelinePlayStartCtxTime = 0;
