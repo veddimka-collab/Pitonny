@@ -311,7 +311,8 @@
   <button class="q-btn" type="button" data-ins="=">=</button>
   <button class="q-btn" type="button" data-ins="# ">#</button>
   <button class="q-btn" type="button" id="openPyBtn">📂 Открыть .py</button>
-  <input type="file" id="pyOpenInput" accept=".py,text/x-python,text/plain" style="display:none" onchange="openPyFile(event)">
+  <input type="file" id="pyOpenInput" accept=".py,.json,application/json,text/x-python,text/plain" style="display:none" onchange="openPyFile(event)">
+
 </div>
 
 <main id="mainArea" class="mode-split">
@@ -660,26 +661,65 @@ codeArea.addEventListener("keydown", (e) => {
   }
 });
 
+async function getAllImagesAsDataUrls() {
+  const result = {};
+  try {
+    const db = await openDB();
+    const tx = db.transaction("imgs", "readonly");
+    const store = tx.objectStore("imgs");
+    const keys = await new Promise((res) => {
+      const r = store.getAllKeys();
+      r.onsuccess = () => res(r.result || []);
+      r.onerror = () => res([]);
+    });
+    for (const k of keys) {
+      const val = await new Promise((res) => {
+        const r = store.get(k);
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => res(null);
+      });
+      if (val) result[k] = val;
+    }
+  } catch (e) {}
+  return result;
+}
+
 async function saveAsPy() {
-  const defaultName = `project_${currentTab + 1}.py`;
-  let fileName = prompt("Имя файла для сохранения (.py):", defaultName);
-  if (!fileName) return;
-  fileName = fileName.trim();
-  if (!fileName.toLowerCase().endsWith(".py")) {
-    fileName += ".py";
+  const hasMedia = Object.keys(imagesStore).length > 0 || Object.keys(audioAssets).length > 0;
+  let fullBundle = false;
+  if (hasMedia) {
+    fullBundle = confirm("Сохранить ВЕСЬ проект вместе со звуками и картинками (.thonny.json)?\n\nОК — весь проект (код + фото + звук)\nОтмена — только код (.py)");
   }
 
-  const text = codeArea.value;
-  const blob = new Blob([text], { type: "text/x-python;charset=utf-8" });
+  const defaultName = fullBundle ? `project_${currentTab + 1}.thonny.json` : `project_${currentTab + 1}.py`;
+  let fileName = prompt("Имя файла для сохранения:", defaultName);
+  if (!fileName) return;
+  fileName = fileName.trim();
+
+  let blob, mime;
+  if (fullBundle) {
+    if (!fileName.toLowerCase().endsWith(".json")) fileName += ".thonny.json";
+    const imgs = await getAllImagesAsDataUrls();
+    const bundle = {
+      format: "thonny-mini-project",
+      version: 1,
+      code: codeArea.value,
+      images: imgs,
+      sounds: { ...audioAssets }
+    };
+    mime = "application/json";
+    blob = new Blob([JSON.stringify(bundle)], { type: "application/json;charset=utf-8" });
+  } else {
+    if (!fileName.toLowerCase().endsWith(".py")) fileName += ".py";
+    mime = "text/x-python";
+    blob = new Blob([codeArea.value], { type: "text/x-python;charset=utf-8" });
+  }
 
   try {
-    const file = new File([blob], fileName, { type: "text/x-python" });
+    const file = new File([blob], fileName, { type: mime });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({
-        files: [file],
-        title: fileName
-      });
-      log("Файл подготовлен: " + fileName, "ok");
+      await navigator.share({ files: [file], title: fileName });
+      log("Проект сохранён: " + fileName, "ok");
       return;
     }
   } catch (err) {
@@ -701,18 +741,53 @@ function openPyFile(ev) {
   const file = ev.target.files[0];
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = (e) => {
+  reader.onload = async (e) => {
     stopCode(false);
-    const clean = normalizeSpaces(e.target.result);
+    const raw = e.target.result;
+    let loadedCode = raw;
+
+    if (file.name.toLowerCase().endsWith(".json") || raw.trim().startsWith('{"format":"thonny-mini-project"')) {
+      try {
+        const pkg = JSON.parse(raw);
+        if (pkg && pkg.format === "thonny-mini-project") {
+          loadedCode = pkg.code || "";
+          if (pkg.images) {
+            for (const [k, dataUrl] of Object.entries(pkg.images)) {
+              const img = new Image();
+              img.src = dataUrl;
+              imagesStore[k] = img;
+              await saveImageDB(k, dataUrl);
+            }
+            renderAssetsBar();
+          }
+          if (pkg.sounds) {
+            Object.assign(audioAssets, pkg.sounds);
+            try {
+              const saved = JSON.parse(localStorage.getItem("thonny_sounds") || "{}");
+              Object.assign(saved, pkg.sounds);
+              localStorage.setItem("thonny_sounds", JSON.stringify(saved));
+            } catch (err) {}
+            renderSoundChips();
+          }
+          log(`Загружен полный проект: ${file.name} (фото: ${Object.keys(pkg.images || {}).length}, звуков: ${Object.keys(pkg.sounds || {}).length})`, "ok");
+        }
+      } catch (err) {
+        log("Ошибка чтения пакета проекта: " + err.message, "err");
+      }
+    } else {
+      log("Загружен файл: " + file.name, "ok");
+    }
+
+    const clean = normalizeSpaces(loadedCode);
     setEditorValue(clean);
     prevValue = clean;
     projects[currentTab] = clean;
     localStorage.setItem("thonny_p" + currentTab, clean);
-    log("Загружен файл: " + file.name, "ok");
   };
   reader.readAsText(file, "UTF-8");
   ev.target.value = "";
 }
+
 
 function replaceTextAtCursor(txt, cursorOffsetFromStart = null) {
   if (document.activeElement !== codeArea) {
