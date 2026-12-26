@@ -2052,8 +2052,9 @@ function drawWave() {
 
   const getPosFromEvent = (e) => {
     const rect = c.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const touch = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
+    const clientX = touch ? touch.clientX : e.clientX;
+    const clientY = touch ? touch.clientY : e.clientY;
     const { viewSpan, maxEnd } = getTimelineViewWindow();
     const relX = Math.max(0, Math.min(rect.width, clientX - rect.left));
     const sec = Math.max(0, Math.min(maxEnd, timelineScrollSec + (relX / rect.width) * viewSpan));
@@ -2064,22 +2065,29 @@ function drawWave() {
   };
 
   const onDown = (e) => {
+    if (e.cancelable) e.preventDefault();
     if (!timelineClips.length) return;
-    if (isTimelinePlaying) stopTimelinePlayback(false);
-    isTimelinePaused = true;
-    updatePauseBtnUI();
 
     const { clientX, sec, relY, rulerH, trackIdx } = getPosFromEvent(e);
 
     if (relY <= rulerH) {
+      if (isTimelinePlaying) stopTimelinePlayback(false);
+      pauseTkTimers();
+      isTimelinePaused = true;
+      updatePauseBtnUI();
+
       timelineCursorSec = sec;
       seekTargetSec = sec;
       dragMode = 'playhead';
       document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с`;
       drawWave();
       return;
-
     }
+
+    if (isTimelinePlaying) stopTimelinePlayback(false);
+    pauseTkTimers();
+    isTimelinePaused = true;
+    updatePauseBtnUI();
 
     const hit = [...timelineClips].reverse().find(cl =>
       (cl.track || 0) === trackIdx && sec >= cl.offset && sec <= cl.offset + getClipDuration(cl)
@@ -2105,6 +2113,7 @@ function drawWave() {
 
   const onMove = (e) => {
     if (!dragMode) return;
+    if (e.cancelable) e.preventDefault();
     const { clientX, rectWidth, sec, trackIdx } = getPosFromEvent(e);
     if (dragMode === 'playhead') {
       timelineCursorSec = sec;
@@ -2112,7 +2121,6 @@ function drawWave() {
       document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с`;
       drawWave();
       return;
-
     }
     if (dragMode === 'pan') {
       const { viewSpan, maxScroll } = getTimelineViewWindow();
@@ -2140,13 +2148,11 @@ function drawWave() {
   c.addEventListener('mousedown', onDown);
   window.addEventListener('mousemove', onMove);
   window.addEventListener('mouseup', onUp);
-  c.addEventListener('touchstart', onDown, { passive: true });
-  c.addEventListener('touchmove', onMove, { passive: true });
+  c.addEventListener('touchstart', onDown, { passive: false });
+  c.addEventListener('touchmove', onMove, { passive: false });
   c.addEventListener('touchend', onUp);
+  c.addEventListener('touchcancel', onUp);
 })();
-
-
-
 
 let timelineRafId = null;
 let timelinePlayStartCtxTime = 0;
@@ -2232,7 +2238,7 @@ function playTimelineNow(fromSec = 0) {
 
 let seekTargetSec = null;
 
-function seekAnimationTo(targetSec) {
+async function seekAnimationTo(targetSec) {
   if (!pyodide || typeof origRunCode !== 'function') return;
   const targetMs = Math.max(0, Math.round(targetSec * 1000));
   const origSchedule = window._tkSchedule;
@@ -2250,7 +2256,8 @@ function seekAnimationTo(targetSec) {
   window.playAudioAsset = () => {};
   if (origDraw) window._tkEngine.draw = () => {};
 
-  origRunCode(null).then(() => {
+  try {
+    await origRunCode(null);
     const myGen = window.runGeneration;
     let steps = 0;
     while (queue.length > 0 && queue[0].time <= targetMs && steps < 5000 && myGen === window.runGeneration) {
@@ -2263,24 +2270,24 @@ function seekAnimationTo(targetSec) {
         break;
       }
     }
-
+  } finally {
     window._tkSchedule = origSchedule;
     window.playAudioAsset = origPlay;
     if (origDraw) {
       window._tkEngine.draw = origDraw;
       window._tkEngine.draw();
     }
+  }
 
-    const remaining = queue.splice(0);
-    for (const ev of remaining) {
-      if (ev.gen === window.runGeneration) {
-        window._tkSchedule(Math.max(1, ev.time - targetMs), ev.cbId, ev.gen);
-      }
+  const remaining = queue.splice(0);
+  for (const ev of remaining) {
+    if (ev.gen === window.runGeneration) {
+      window._tkSchedule(Math.max(1, ev.time - targetMs), ev.cbId, ev.gen);
     }
-  });
+  }
 }
 
-function toggleTimelinePause() {
+async function toggleTimelinePause() {
   if (!timelineClips.length && !isRunning) return;
   if (isTimelinePlaying || (isRunning && !isTkPaused)) {
     stopTimelinePlayback(false);
@@ -2290,11 +2297,11 @@ function toggleTimelinePause() {
     updatePauseBtnUI();
     document.getElementById('recStatus').textContent = `Пауза: ${timelineCursorSec.toFixed(2)}с`;
   } else if (isTimelinePaused || isTkPaused) {
-    if (seekTargetSec !== null) {
-      const target = seekTargetSec;
-      seekTargetSec = null;
-      isTkPaused = false;
-      seekAnimationTo(target);
+    const needSeek = (seekTargetSec !== null) ? seekTargetSec : (timers.length === 0 && pausedTimers.length === 0 ? timelineCursorSec : null);
+    seekTargetSec = null;
+    isTkPaused = false;
+    if (needSeek !== null) {
+      await seekAnimationTo(needSeek);
     } else {
       resumeTkTimers();
     }
@@ -2306,22 +2313,22 @@ function toggleTimelinePause() {
   }
 }
 
-function previewTimeline() {
+async function previewTimeline() {
   const startFrom = isTimelinePaused ? timelineCursorSec : 0;
-  if (isTimelinePaused && seekTargetSec !== null) {
-    const target = seekTargetSec;
+  if (isTimelinePaused) {
+    const needSeek = (seekTargetSec !== null) ? seekTargetSec : timelineCursorSec;
     seekTargetSec = null;
     isTkPaused = false;
-    seekAnimationTo(target);
+    await seekAnimationTo(needSeek);
   }
   playTimelineNow(startFrom);
 }
 
-function previewWithAnim() {
+async function previewWithAnim() {
   if (isTimelinePaused && timelineCursorSec > 0.05) {
     seekTargetSec = null;
     isTkPaused = false;
-    seekAnimationTo(timelineCursorSec);
+    await seekAnimationTo(timelineCursorSec);
     if (timelineClips.length) playTimelineNow(timelineCursorSec);
     return;
   }
