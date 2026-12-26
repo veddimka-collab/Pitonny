@@ -2411,14 +2411,18 @@ async function finishMp4Export() {
       });
       aEnc.configure({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 128000 });
       for (let off = 0; off < totalSamples; off += 1024) {
-        const slice = mix.subarray(off, Math.min(off + 1024, totalSamples));
-        const copy = new Float32Array(slice.length);
-        copy.set(slice);
-        const ad = new AudioData({ format: 'f32', sampleRate, numberOfFrames: copy.length, numberOfChannels: 1, timestamp: Math.round((off / sampleRate) * 1_000_000), data: copy });
+        const len = Math.min(1024, totalSamples - off);
+        const s16 = new Int16Array(len);
+        for (let k = 0; k < len; k++) {
+          const v = Math.max(-1, Math.min(1, mix[off + k]));
+          s16[k] = v < 0 ? v * 0x8000 : v * 0x7FFF;
+        }
+        const ad = new AudioData({ format: 's16', sampleRate, numberOfFrames: len, numberOfChannels: 1, timestamp: Math.round((off / sampleRate) * 1_000_000), data: s16 });
         aEnc.encode(ad);
         ad.close();
       }
       await aEnc.flush();
+
     }
     mp4Muxer.finalize();
   } catch (e) { log('Ошибка сборки MP4: ' + e.message, 'err'); }
@@ -2426,7 +2430,8 @@ async function finishMp4Export() {
   const blob = new Blob([mp4Muxer.target.buffer], { type: 'video/mp4' });
   btn.textContent = '🎬 Видео';
   btn.style.background = '#d97706';
-  log(`MP4 готов: ${(blob.size / 1024).toFixed(1)} КБ (кадров: ${mp4SavedFrames}, звук: ${mp4SavedAudio})`, 'ok');
+  log(`MP4 готов: ${(blob.size / 1024).toFixed(1)} КБ (кадров: ${mp4SavedFrames}, событий звука: ${mp4SoundEvents.length})`, 'ok');
+
   if (mp4SavedFrames === 0) return;
 
   const fileName = 'animation.mp4';
