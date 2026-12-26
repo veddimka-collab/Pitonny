@@ -278,7 +278,7 @@
     <button type="button" id="trkBtn2" style="background:#30363d; padding:3px 8px; font-size:11px;" onclick="selectAudioTrack(2)">3: Эффекты</button>
   </div>
   <div id="trimBox" style="display:none; flex-direction:column; gap:6px; background:#14111c; padding:6px; border-radius:6px;">
-    <canvas id="waveCanvas" width="360" height="84" style="width:100%; height:84px; background:#0d0b12; border-radius:4px; touch-action:none; cursor:pointer;"></canvas>
+    <canvas id="waveCanvas" width="360" height="102" style="width:100%; height:102px; background:#0d0b12; border-radius:4px; touch-action:none; cursor:pointer;"></canvas>
     <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
       <button type="button" style="background:#8957e5; padding:4px 8px; font-size:11px;" onclick="splitClipAtCursor()">✂ Разрезать</button>
       <button type="button" style="background:#30363d; padding:4px 8px; font-size:11px;" onclick="nudgeClip(-0.1)">⬅ -0.1с</button>
@@ -1938,33 +1938,54 @@ function drawWave() {
   const w = c.width, h = c.height;
   ctx.clearRect(0, 0, w, h);
 
-  const trackH = h / 3;
+  const rulerH = 18;
+  const bodyH = h - rulerH;
+  const trackH = bodyH / 3;
   const trackFills = ['rgba(137, 87, 229, 0.35)', 'rgba(31, 111, 235, 0.35)', 'rgba(46, 160, 67, 0.35)'];
   const trackStrokes = ['#a371f7', '#58a6ff', '#3fb950'];
   const waveColors = ['#d2a8ff', '#79c0ff', '#56d364'];
 
+  // Фон линейки времени сверху
+  ctx.fillStyle = '#161b22';
+  ctx.fillRect(0, 0, w, rulerH);
+  ctx.strokeStyle = '#30363d';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, rulerH); ctx.lineTo(w, rulerH); ctx.stroke();
+
   // Подсветка активной дорожки и разделители 3 дорожек
   ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
-  ctx.fillRect(0, activeAudioTrack * trackH, w, trackH);
+  ctx.fillRect(0, rulerH + activeAudioTrack * trackH, w, trackH);
   ctx.strokeStyle = '#21262d';
-  ctx.lineWidth = 1;
   for (let t = 1; t < 3; t++) {
-    ctx.beginPath(); ctx.moveTo(0, t * trackH); ctx.lineTo(w, t * trackH); ctx.stroke();
+    const ty = rulerH + t * trackH;
+    ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(w, ty); ctx.stroke();
   }
 
-  if (!timelineClips.length) return;
   const totalSec = Math.max(getTotalTimelineDuration() + 0.5, 2.0);
   const pxPerSec = w / totalSec;
 
-  for (let s = 1; s < totalSec; s++) {
-    const gx = s * pxPerSec;
-    ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
+  // Деления шкалы времени (каждые 0.5с) и подписи секунд
+  ctx.font = '10px monospace';
+  ctx.textBaseline = 'top';
+  for (let half = 0; half <= totalSec * 2; half++) {
+    const secVal = half * 0.5;
+    const gx = secVal * pxPerSec;
+    const isFullSec = half % 2 === 0;
+    ctx.strokeStyle = isFullSec ? '#484f58' : '#21262d';
+    ctx.beginPath();
+    ctx.moveTo(gx, isFullSec ? 4 : 11);
+    ctx.lineTo(gx, isFullSec ? h : rulerH);
+    ctx.stroke();
+    if (isFullSec && gx < w - 16) {
+      ctx.fillStyle = '#8b949e';
+      ctx.fillText(secVal + 's', gx + 2, 2);
+    }
   }
 
   for (const clip of timelineClips) {
     const isSel = clip.id === selectedClipId;
     const t = Math.max(0, Math.min(2, clip.track || 0));
-    const y0 = t * trackH + 1;
+    const y0 = rulerH + t * trackH + 1;
     const ch = trackH - 2;
     const dur = getClipDuration(clip);
     const x = clip.offset * pxPerSec;
@@ -1996,7 +2017,13 @@ function drawWave() {
     }
   }
 
+  // Плейхед-курсор с треугольной «шапкой» на линейке
   const cx = timelineCursorSec * pxPerSec;
+  ctx.fillStyle = '#f0883e';
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, 0); ctx.lineTo(cx + 5, 0); ctx.lineTo(cx, 8);
+  ctx.closePath();
+  ctx.fill();
   ctx.strokeStyle = '#f0883e';
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
@@ -2014,8 +2041,9 @@ function drawWave() {
     const totalSec = Math.max(getTotalTimelineDuration() + 0.5, 2.0);
     const sec = Math.max(0, Math.min(totalSec, ((clientX - rect.left) / rect.width) * totalSec));
     const relY = clientY - rect.top;
-    const trackIdx = Math.max(0, Math.min(2, Math.floor((relY / rect.height) * 3)));
-    return { sec, relY, trackIdx };
+    const rulerH = 18;
+    const trackIdx = Math.max(0, Math.min(2, Math.floor(((relY - rulerH) / Math.max(1, rect.height - rulerH)) * 3)));
+    return { sec, relY, rulerH, trackIdx };
   };
 
   const onDown = (e) => {
@@ -2024,14 +2052,15 @@ function drawWave() {
     isTimelinePaused = true;
     updatePauseBtnUI();
 
-    const { sec, relY, trackIdx } = getPosFromEvent(e);
-    timelineCursorSec = sec;
+    const { sec, relY, rulerH, trackIdx } = getPosFromEvent(e);
 
-    const hit = relY > 10
+    // Если нажали ниже линейки времени — ищем клип под пальцем
+    const hit = relY > rulerH
       ? [...timelineClips].reverse().find(cl => (cl.track || 0) === trackIdx && sec >= cl.offset && sec <= cl.offset + getClipDuration(cl))
       : null;
 
     if (hit) {
+      // Двигаем только сам клип — курсор остаётся на своём месте!
       selectedClipId = hit.id;
       selectAudioTrack(trackIdx);
       syncSlidersToClip();
@@ -2041,10 +2070,12 @@ function drawWave() {
       dragOrigOffset = hit.offset;
       updateTimelineStatus();
     } else {
+      // Нажали по линейке сверху или в пустое место — двигаем курсор
+      timelineCursorSec = sec;
       draggingClip = false;
       draggingPlayhead = true;
-      selectAudioTrack(trackIdx);
-      document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с (Дор ${trackIdx + 1})`;
+      if (relY > rulerH) selectAudioTrack(trackIdx);
+      document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с`;
     }
     drawWave();
   };
@@ -2065,7 +2096,6 @@ function drawWave() {
       clip.track = trackIdx;
       selectAudioTrack(trackIdx);
     }
-    timelineCursorSec = clip.offset;
     updateTimelineStatus();
     drawWave();
   };
@@ -2079,6 +2109,7 @@ function drawWave() {
   c.addEventListener('touchmove', onMove, { passive: true });
   c.addEventListener('touchend', onUp);
 })();
+
 
 
 let timelineRafId = null;
