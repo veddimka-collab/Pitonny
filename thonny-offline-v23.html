@@ -263,16 +263,22 @@
 </div>
 
 <div class="assets-bar" id="assetsBar"></div>
-   <div id="audioStudio" style="display:none; background:#1c1926; border-bottom:1px solid #333; padding:8px; flex-direction:column; gap:6px; flex-shrink:0;">
-  <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-    <button id="recBtn" style="background:#da3633; padding:6px 10px;" onclick="toggleRecord(false)">⏺ Запись</button>
-    <button id="syncRecBtn" style="background:#2ea043; padding:6px 10px;" onclick="toggleRecord(true)">🎬 Озвучка (4с)</button>
-    <button style="background:#30363d; padding:6px 10px;" onclick="document.getElementById('audioFileInput').click()">📂 Файл</button>
-    <input type="file" id="audioFileInput" accept="audio/*" style="display:none" onchange="handleAudioFile(event)">
-    <span id="recStatus" style="font-size:12px; color:#c9d1d9; margin-left:4px;">Готов к записи</span>
+      <div id="audioStudio" style="display:none; background:#1c1926; border-bottom:1px solid #333; padding:8px; flex-direction:column; gap:6px; flex-shrink:0;">
+  <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+    <button id="recBtn" style="background:#da3633; padding:5px 9px;" onclick="toggleRecord(false)">⏺ Запись</button>
+    <button id="syncRecBtn" style="background:#2ea043; padding:5px 9px;" onclick="toggleRecord(true)">🎬 Озвучка (4с)</button>
+    <button style="background:#30363d; padding:5px 9px;" onclick="document.getElementById('audioFileInput').click()">📂 Файл</button>
+    <input type="file" id="audioFileInput" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.caf" style="display:none" onchange="handleAudioFile(event)">
+    <span id="recStatus" style="font-size:11px; color:#c9d1d9; margin-left:2px;">Готов к записи</span>
+  </div>
+  <div style="display:flex; gap:4px; align-items:center;">
+    <span style="font-size:11px; color:#8b949e;">Дорожка:</span>
+    <button type="button" id="trkBtn0" style="background:#8957e5; padding:3px 8px; font-size:11px;" onclick="selectAudioTrack(0)">1: Голос</button>
+    <button type="button" id="trkBtn1" style="background:#30363d; padding:3px 8px; font-size:11px;" onclick="selectAudioTrack(1)">2: Музыка</button>
+    <button type="button" id="trkBtn2" style="background:#30363d; padding:3px 8px; font-size:11px;" onclick="selectAudioTrack(2)">3: Эффекты</button>
   </div>
   <div id="trimBox" style="display:none; flex-direction:column; gap:6px; background:#14111c; padding:6px; border-radius:6px;">
-    <canvas id="waveCanvas" width="360" height="54" style="width:100%; height:54px; background:#0d0b12; border-radius:4px; touch-action:none; cursor:pointer;"></canvas>
+    <canvas id="waveCanvas" width="360" height="84" style="width:100%; height:84px; background:#0d0b12; border-radius:4px; touch-action:none; cursor:pointer;"></canvas>
     <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
       <button type="button" style="background:#8957e5; padding:4px 8px; font-size:11px;" onclick="splitClipAtCursor()">✂ Разрезать</button>
       <button type="button" style="background:#30363d; padding:4px 8px; font-size:11px;" onclick="nudgeClip(-0.1)">⬅ -0.1с</button>
@@ -290,9 +296,9 @@
       <button type="button" id="pauseResumeBtn" style="background:#d97706; padding:5px 8px; font-size:12px;" onclick="toggleTimelinePause()">⏸ Пауза</button>
       <button type="button" style="background:#2ea043; padding:5px 10px; font-size:12px; flex:1;" onclick="saveTrimmedSound()">💾 В файл</button>
     </div>
-
   </div>
 </div>
+ 
 
 
 <div class="quick-bar" id="quickBar">
@@ -1711,32 +1717,63 @@ function stopPcmRecording(wasSync) {
   loadBufferToTimeline(buf);
 }
 
+let activeAudioTrack = 0;
+
+function selectAudioTrack(idx) {
+  activeAudioTrack = idx;
+  const colors = ['#8957e5', '#1f6feb', '#2ea043'];
+  for (let i = 0; i < 3; i++) {
+    const b = document.getElementById('trkBtn' + i);
+    if (b) b.style.background = (i === idx) ? colors[i] : '#30363d';
+  }
+  const onTrack = timelineClips.find(c => (c.track || 0) === idx);
+  if (onTrack) {
+    selectedClipId = onTrack.id;
+    syncSlidersToClip();
+    updateTimelineStatus();
+  }
+  drawWave();
+}
+
 async function handleAudioFile(e) {
   const file = e.target.files[0];
   if (!file) return;
-  document.getElementById('recStatus').textContent = 'Загрузка файла...';
+  const st = document.getElementById('recStatus');
+  st.textContent = 'Чтение ' + file.name + '...';
   try {
-    const ctx = getAudioCtx();
+    const ctx = unlockAppAudio() || getAudioCtx();
     const arr = await file.arrayBuffer();
-    const buf = await ctx.decodeAudioData(arr);
-    loadBufferToTimeline(buf);
+    const buf = await new Promise((res, rej) => {
+      ctx.decodeAudioData(arr.slice(0), res, rej);
+    });
+    loadBufferToTimeline(buf, activeAudioTrack);
+    st.textContent = `Добавлен: ${file.name} (Дор ${activeAudioTrack + 1})`;
   } catch (err) {
-    document.getElementById('recStatus').textContent = 'Ошибка формата аудио';
+    st.textContent = 'Не удалось открыть аудиофайл (попробуйте WAV/MP3/M4A)';
   }
   e.target.value = '';
 }
 
-function loadBufferToTimeline(buf) {
+function loadBufferToTimeline(buf, trackIdx = activeAudioTrack) {
   rawAudioBuf = buf;
-  const clip = { id: Date.now() + Math.random(), buffer: buf, offset: 0, trimStart: 0, trimEnd: 1 };
-  timelineClips = [clip];
+  const startOffset = timelineClips.length > 0 ? Math.max(0, Math.round(timelineCursorSec * 10) / 10) : 0;
+  const clip = {
+    id: Date.now() + Math.random(),
+    track: trackIdx,
+    buffer: buf,
+    offset: startOffset,
+    trimStart: 0,
+    trimEnd: 1
+  };
+  timelineClips.push(clip);
   selectedClipId = clip.id;
-  timelineCursorSec = 0;
+  selectAudioTrack(trackIdx);
   syncSlidersToClip();
   document.getElementById('trimBox').style.display = 'flex';
   updateTimelineStatus();
   drawWave();
 }
+
 
 function getSelectedClip() { return timelineClips.find(c => c.id === selectedClipId) || timelineClips[0] || null; }
 function getClipDuration(clip) { return clip.buffer.duration * (clip.trimEnd - clip.trimStart); }
@@ -1768,7 +1805,14 @@ function splitClipAtCursor() {
   const rel = timelineCursorSec - clip.offset;
   if (rel <= 0.05 || rel >= dur - 0.05) { document.getElementById('recStatus').textContent = 'Поставьте курсор внутрь куска'; return; }
   const splitRatio = clip.trimStart + (rel / clip.buffer.duration);
-  const secondClip = { id: Date.now() + Math.random(), buffer: clip.buffer, offset: timelineCursorSec, trimStart: splitRatio, trimEnd: clip.trimEnd };
+  const secondClip = {
+    id: Date.now() + Math.random(),
+    track: clip.track || 0,
+    buffer: clip.buffer,
+    offset: timelineCursorSec,
+    trimStart: splitRatio,
+    trimEnd: clip.trimEnd
+  };
   clip.trimEnd = splitRatio;
   timelineClips.push(secondClip);
   selectedClipId = secondClip.id;
@@ -1801,15 +1845,17 @@ function clearTimeline() {
   selectedClipId = null;
   rawAudioBuf = null;
   document.getElementById('trimBox').style.display = 'none';
-  document.getElementById('recStatus').textContent = 'Дорожка очищена';
+  document.getElementById('recStatus').textContent = 'Все дорожки очищены';
 }
 
 function updateTimelineStatus() {
   const clip = getSelectedClip();
   if (!clip) return;
-  document.getElementById('recStatus').textContent = `Кусков: ${timelineClips.length} | Сдвиг: ${clip.offset.toFixed(1)}с | Всего: ${getTotalTimelineDuration().toFixed(1)}с`;
+  const trk = (clip.track || 0) + 1;
+  document.getElementById('recStatus').textContent = `Дор ${trk} | Сдвиг: ${clip.offset.toFixed(1)}с | Всего: ${getTotalTimelineDuration().toFixed(1)}с`;
 }
-// === БЛОК Б-1: ВОЛНА И УПРАВЛЕНИЕ ТАЙМЛАЙНОМ ===
+
+// === БЛОК Б-1: ВОЛНА (3 ДОРОЖКИ) И УПРАВЛЕНИЕ ТАЙМЛАЙНОМ ===
 function drawWave() {
   const c = document.getElementById('waveCanvas');
   if (!c) return;
@@ -1817,12 +1863,24 @@ function drawWave() {
   const w = c.width, h = c.height;
   ctx.clearRect(0, 0, w, h);
 
+  const trackH = h / 3;
+  const trackFills = ['rgba(137, 87, 229, 0.35)', 'rgba(31, 111, 235, 0.35)', 'rgba(46, 160, 67, 0.35)'];
+  const trackStrokes = ['#a371f7', '#58a6ff', '#3fb950'];
+  const waveColors = ['#d2a8ff', '#79c0ff', '#56d364'];
+
+  // Подсветка активной дорожки и разделители 3 дорожек
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+  ctx.fillRect(0, activeAudioTrack * trackH, w, trackH);
+  ctx.strokeStyle = '#21262d';
+  ctx.lineWidth = 1;
+  for (let t = 1; t < 3; t++) {
+    ctx.beginPath(); ctx.moveTo(0, t * trackH); ctx.lineTo(w, t * trackH); ctx.stroke();
+  }
+
   if (!timelineClips.length) return;
   const totalSec = Math.max(getTotalTimelineDuration() + 0.5, 2.0);
   const pxPerSec = w / totalSec;
 
-  ctx.strokeStyle = '#21262d';
-  ctx.lineWidth = 1;
   for (let s = 1; s < totalSec; s++) {
     const gx = s * pxPerSec;
     ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
@@ -1830,24 +1888,27 @@ function drawWave() {
 
   for (const clip of timelineClips) {
     const isSel = clip.id === selectedClipId;
+    const t = Math.max(0, Math.min(2, clip.track || 0));
+    const y0 = t * trackH + 1;
+    const ch = trackH - 2;
     const dur = getClipDuration(clip);
     const x = clip.offset * pxPerSec;
     const cw = Math.max(4, dur * pxPerSec);
 
-    ctx.fillStyle = isSel ? 'rgba(137, 87, 229, 0.32)' : 'rgba(48, 54, 61, 0.5)';
-    ctx.fillRect(x, 2, cw, h - 4);
-    ctx.strokeStyle = isSel ? '#a371f7' : '#6e7681';
-    ctx.lineWidth = isSel ? 2 : 1;
-    ctx.strokeRect(x, 2, cw, h - 4);
+    ctx.fillStyle = isSel ? trackFills[t] : 'rgba(48, 54, 61, 0.45)';
+    ctx.fillRect(x, y0, cw, ch);
+    ctx.strokeStyle = isSel ? trackStrokes[t] : '#6e7681';
+    ctx.lineWidth = isSel ? 1.5 : 1;
+    ctx.strokeRect(x, y0, cw, ch);
 
     const data = clip.buffer.getChannelData(0);
     const startIdx = Math.floor(clip.trimStart * data.length);
     const endIdx = Math.floor(clip.trimEnd * data.length);
     const span = Math.max(1, endIdx - startIdx);
     const step = Math.max(1, Math.floor(span / cw));
-    const amp = (h - 8) / 2;
+    const amp = (ch - 4) / 2;
 
-    ctx.fillStyle = isSel ? '#d2a8ff' : '#8b949e';
+    ctx.fillStyle = isSel ? waveColors[t] : '#8b949e';
     for (let i = 0; i < cw; i++) {
       let min = 1.0, max = -1.0;
       const base = startIdx + Math.floor((i / cw) * span);
@@ -1856,16 +1917,14 @@ function drawWave() {
         if (val < min) min = val;
         if (val > max) max = val;
       }
-      ctx.fillRect(x + i, 4 + (1 + min) * amp, 1, Math.max(1, (max - min) * amp));
+      ctx.fillRect(x + i, y0 + 2 + (1 + min) * amp, 1, Math.max(1, (max - min) * amp));
     }
   }
 
   const cx = timelineCursorSec * pxPerSec;
   ctx.strokeStyle = '#f0883e';
   ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(cx, 0); ctx.lineTo(cx, h);
-  ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
 }
 
 (function initWaveInteractions() {
@@ -1880,7 +1939,8 @@ function drawWave() {
     const totalSec = Math.max(getTotalTimelineDuration() + 0.5, 2.0);
     const sec = Math.max(0, Math.min(totalSec, ((clientX - rect.left) / rect.width) * totalSec));
     const relY = clientY - rect.top;
-    return { sec, relY };
+    const trackIdx = Math.max(0, Math.min(2, Math.floor((relY / rect.height) * 3)));
+    return { sec, relY, trackIdx };
   };
 
   const onDown = (e) => {
@@ -1889,33 +1949,34 @@ function drawWave() {
     isTimelinePaused = true;
     updatePauseBtnUI();
 
-    const { sec, relY } = getPosFromEvent(e);
+    const { sec, relY, trackIdx } = getPosFromEvent(e);
     timelineCursorSec = sec;
 
-    // Верхняя зона (16px) или пустое место — тянем сам плейхед
-    const hit = relY > 16
-      ? [...timelineClips].reverse().find(cl => sec >= cl.offset && sec <= cl.offset + getClipDuration(cl))
+    const hit = relY > 10
+      ? [...timelineClips].reverse().find(cl => (cl.track || 0) === trackIdx && sec >= cl.offset && sec <= cl.offset + getClipDuration(cl))
       : null;
 
     if (hit) {
       selectedClipId = hit.id;
+      selectAudioTrack(trackIdx);
       syncSlidersToClip();
       draggingClip = true;
       draggingPlayhead = false;
       dragStartX = sec;
       dragOrigOffset = hit.offset;
+      updateTimelineStatus();
     } else {
       draggingClip = false;
       draggingPlayhead = true;
-      document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с`;
+      selectAudioTrack(trackIdx);
+      document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с (Дор ${trackIdx + 1})`;
     }
-    if (draggingClip) updateTimelineStatus();
     drawWave();
   };
 
   const onMove = (e) => {
     if (!draggingClip && !draggingPlayhead) return;
-    const { sec } = getPosFromEvent(e);
+    const { sec, trackIdx } = getPosFromEvent(e);
     if (draggingPlayhead) {
       timelineCursorSec = sec;
       document.getElementById('recStatus').textContent = `Курсор: ${sec.toFixed(2)}с`;
@@ -1925,15 +1986,16 @@ function drawWave() {
     const clip = getSelectedClip();
     if (!clip) return;
     clip.offset = Math.max(0, Math.round((dragOrigOffset + (sec - dragStartX)) * 50) / 50);
+    if (clip.track !== trackIdx) {
+      clip.track = trackIdx;
+      selectAudioTrack(trackIdx);
+    }
     timelineCursorSec = clip.offset;
     updateTimelineStatus();
     drawWave();
   };
 
-  const onUp = () => {
-    draggingClip = false;
-    draggingPlayhead = false;
-  };
+  const onUp = () => { draggingClip = false; draggingPlayhead = false; };
 
   c.addEventListener('mousedown', onDown);
   window.addEventListener('mousemove', onMove);
