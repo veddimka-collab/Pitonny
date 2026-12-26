@@ -210,13 +210,13 @@
     display: none !important;
   }
 
-  @media (orientation: landscape) {
+    @media (orientation: landscape) {
     header { padding-top: 3px; padding-bottom: 3px; }
     button { padding: 4px 8px; font-size: 12px; }
     .tab { padding: 4px; font-size: 12px; }
     .quick-bar { padding-top: 2px; padding-bottom: 2px; }
     .q-btn { padding: 3px 8px; font-size: 12px; }
-    #console { height: 64px; font-size: 11px; }
+    #console { height: 52px; font-size: 11px; }
     #console.expanded { height: 48%; }
 
     body.kb-open header {
@@ -232,7 +232,54 @@
 
     main.mode-screen #editorWrap { display: none; }
     main.mode-screen #canvasWrap { display: flex; width: 100%; height: 100%; }
+
+    /* Когда открыта аудио-студия в горизонтали: таймлайн слева, экран справа */
+    body.studio-open #quickBar,
+    body.studio-open #console {
+      display: none !important;
+    }
+    body.studio-open #workspaceRow {
+      flex: 1;
+      display: flex;
+      flex-direction: row;
+      min-height: 0;
+      overflow: hidden;
+    }
+    body.studio-open #audioStudio {
+      width: 55% !important;
+      height: 100% !important;
+      overflow-y: auto;
+      border-bottom: none !important;
+      border-right: 1px solid #333;
+      touch-action: pan-y;
+    }
+    body.studio-open #mainArea {
+      width: 45% !important;
+      height: 100% !important;
+    }
+    body.studio-open #mainArea #editorWrap {
+      display: none !important;
+    }
+    body.studio-open #mainArea #canvasWrap {
+      display: flex !important;
+      width: 100% !important;
+      height: 100% !important;
+    }
+    body.studio-open.studio-view-code #audioStudio {
+      width: 100% !important;
+      border-right: none;
+    }
+    body.studio-open.studio-view-code #mainArea {
+      display: none !important;
+    }
+    body.studio-open.studio-view-screen #audioStudio {
+      display: none !important;
+    }
+    body.studio-open.studio-view-screen #mainArea {
+      width: 100% !important;
+    }
   }
+
     @media (max-width: 600px) {
     header { flex-wrap: wrap; gap: 4px; padding: 6px; }
     header button { padding: 5px 8px; font-size: 12px; }
@@ -263,6 +310,7 @@
 </div>
 
 <div class="assets-bar" id="assetsBar"></div>
+<div id="workspaceRow" style="flex:1; display:flex; flex-direction:column; min-height:0; overflow:hidden; width:100%;">
       <div id="audioStudio" style="display:none; background:#1c1926; border-bottom:1px solid #333; padding:8px; flex-direction:column; gap:6px; flex-shrink:0;">
   <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
     <button id="recBtn" style="background:#da3633; padding:5px 9px;" onclick="toggleRecord(false)">⏺ Запись</button>
@@ -277,7 +325,7 @@
     <button type="button" id="trkBtn1" style="background:#30363d; padding:3px 8px; font-size:11px;" onclick="selectAudioTrack(1)">2: Музыка</button>
     <button type="button" id="trkBtn2" style="background:#30363d; padding:3px 8px; font-size:11px;" onclick="selectAudioTrack(2)">3: Эффекты</button>
   </div>
-  <div id="trimBox" style="display:none; flex-direction:column; gap:6px; background:#14111c; padding:6px; border-radius:6px;">
+  <div id="trimBox" style="display:none; flex-direction:column; gap:6px; background:#14111c; padding:6px; border-radius:6px; touch-action:none;">
     <canvas id="waveCanvas" width="360" height="102" style="width:100%; height:102px; background:#0d0b12; border-radius:4px; touch-action:none; cursor:pointer;"></canvas>
     <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
       <button type="button" style="background:#8957e5; padding:4px 8px; font-size:11px;" onclick="splitClipAtCursor()">✂ Разрезать</button>
@@ -298,8 +346,6 @@
     </div>
   </div>
 </div>
- 
-
 
 <div class="quick-bar" id="quickBar">
   <button class="q-btn" type="button" data-ins="    ">Tab</button>
@@ -312,7 +358,6 @@
   <button class="q-btn" type="button" data-ins="# ">#</button>
   <button class="q-btn" type="button" id="openPyBtn">📂 Открыть .py</button>
   <input type="file" id="pyOpenInput" accept=".py,.json,application/json,text/x-python,text/plain" style="display:none" onchange="openPyFile(event)">
-
 </div>
 
 <main id="mainArea" class="mode-split">
@@ -326,6 +371,10 @@
     <canvas id="tkCanvas" width="400" height="400"></canvas>
   </div>
 </main>
+</div>
+
+
+
 
 <div id="console" title="Нажмите, чтобы развернуть/свернуть консоль">Загрузка Python 3.12...</div>
 
@@ -932,11 +981,22 @@ codeArea.addEventListener("blur", () => {
 
 function updateLayout() {
   updateKeyboardState();
+  const studioEl = document.getElementById("audioStudio");
+  const studioVisible = studioEl && studioEl.style.display !== "none";
+  document.body.classList.toggle("studio-open", studioVisible);
+  document.body.classList.remove("studio-view-code", "studio-view-screen");
+
   if (isLandscape()) {
     editorWrap.style.display = "";
     canvasWrap.style.display = "";
     mainArea.className = landscapeMode === 0 ? "mode-split" : (landscapeMode === 1 ? "mode-code" : "mode-screen");
-    viewBtn.textContent = landscapeMode === 0 ? "Оба" : (landscapeMode === 1 ? "Код" : "Экран");
+    if (studioVisible) {
+      if (landscapeMode === 1) document.body.classList.add("studio-view-code");
+      if (landscapeMode === 2) document.body.classList.add("studio-view-screen");
+      viewBtn.textContent = landscapeMode === 0 ? "Оба" : (landscapeMode === 1 ? "Звук" : "Экран");
+    } else {
+      viewBtn.textContent = landscapeMode === 0 ? "Оба" : (landscapeMode === 1 ? "Код" : "Экран");
+    }
   } else {
     mainArea.className = "";
     editorWrap.style.display = portraitScreen ? "none" : "flex";
@@ -945,6 +1005,7 @@ function updateLayout() {
   }
   syncHighlightScroll();
 }
+
 
 function handleToggleView(e) {
   e.preventDefault();
@@ -1661,7 +1722,9 @@ function getAudioCtx() {
 function toggleAudioStudio() {
   const box = document.getElementById('audioStudio');
   box.style.display = (box.style.display === 'none' || !box.style.display) ? 'flex' : 'none';
+  updateLayout();
 }
+
 
 // === ЧАСТЬ А: ЗАПИСЬ С ОТСЧЁТОМ И МОНТАЖНЫЙ СТОЛ ===
 let appAudioCtx = null;
@@ -2093,22 +2156,22 @@ function drawWave() {
       (cl.track || 0) === trackIdx && sec >= cl.offset && sec <= cl.offset + getClipDuration(cl)
     );
 
-    if (hit) {
+        if (hit) {
       selectedClipId = hit.id;
-      selectAudioTrack(trackIdx);
+      if (activeAudioTrack !== trackIdx) selectAudioTrack(trackIdx);
       syncSlidersToClip();
       dragMode = 'clip';
       dragStartX = sec;
       dragOrigOffset = hit.offset;
       updateTimelineStatus();
     } else {
-      selectAudioTrack(trackIdx);
       dragMode = 'pan';
       panStartClientX = clientX;
       panOrigScroll = timelineScrollSec;
       document.getElementById('recStatus').textContent = `Прокрутка: ${timelineScrollSec.toFixed(1)}с`;
     }
     drawWave();
+
   };
 
   const onMove = (e) => {
