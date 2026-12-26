@@ -2270,74 +2270,89 @@ window.playAudioAsset = function(name, loop) {
 };
 
 
+let mp4HasAudioTrack = false;
+
 async function toggleVideoExport() {
   const btn = document.getElementById('videoBtn');
   if (!mp4RecActive) {
-    if (typeof Mp4Muxer === 'undefined' || typeof VideoEncoder === 'undefined') {
-      alert('Сборщик MP4 не загрузился. Откройте один раз с интернетом для кэширования.');
-      return;
+    try {
+      if (typeof Mp4Muxer === 'undefined' || typeof VideoEncoder === 'undefined') {
+        alert('Сборщик MP4 не загрузился. Откройте один раз с интернетом для кэширования.');
+        return;
+      }
+
+      btn.textContent = '⏳ Старт...';
+      const { ctx } = getAudioRouting();
+      unlockAppAudio();
+
+      mp4SoundEvents = [];
+      mp4StartTime = performance.now();
+      if (typeof window.runCode === 'function') await window.runCode();
+
+      const srcCanvas = document.getElementById('tkCanvas');
+      const scale = Math.min(1, 720 / Math.max(srcCanvas.width, srcCanvas.height));
+      const w = Math.max(2, Math.floor((srcCanvas.width * scale) / 2) * 2);
+      const h = Math.max(2, Math.floor((srcCanvas.height * scale) / 2) * 2);
+      const offCanvas = document.createElement('canvas');
+      offCanvas.width = w; offCanvas.height = h;
+      const offCtx = offCanvas.getContext('2d');
+
+      const vCodecs = ['avc1.640028', 'avc1.4d002a', 'avc1.42e01f', 'avc1.42001f'];
+      let vCfg = null;
+      for (const codec of vCodecs) {
+        const test = { codec, width: w, height: h, bitrate: 1_500_000, framerate: 25 };
+        const sup = await VideoEncoder.isConfigSupported(test).catch(() => ({ supported: false }));
+        if (sup.supported) { vCfg = test; break; }
+      }
+      if (!vCfg) { log('Кодек H.264 не поддерживается', 'err'); btn.textContent = '🎬 Видео'; return; }
+
+      const sampleRate = ctx ? ctx.sampleRate : 44100;
+      mp4HasAudioTrack = false;
+      if (typeof AudioEncoder !== 'undefined') {
+        const aSup = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 128000 }).catch(() => ({ supported: false }));
+        mp4HasAudioTrack = !!aSup.supported;
+      }
+
+      mp4Muxer = new Mp4Muxer.Muxer({
+        target: new Mp4Muxer.ArrayBufferTarget(),
+        video: { codec: 'avc', width: w, height: h },
+        audio: mp4HasAudioTrack ? { codec: 'aac', numberOfChannels: 1, sampleRate } : undefined,
+        fastStart: 'in-memory'
+      });
+
+      mp4SavedFrames = 0;
+      mp4SavedAudio = 0;
+
+      mp4VideoEnc = new VideoEncoder({
+        output: (chunk, meta) => { mp4SavedFrames++; mp4Muxer.addVideoChunk(chunk, meta); },
+        error: e => log('Ошибка видеокодека: ' + e.message, 'err')
+      });
+      mp4VideoEnc.configure(vCfg);
+
+      mp4RecActive = true;
+      let frameIndex = 0;
+      btn.textContent = '⏹ Стоп видео';
+      btn.style.background = '#da3633';
+
+      const captureFrame = () => {
+        if (!mp4RecActive || !mp4VideoEnc || mp4VideoEnc.state !== 'configured') return;
+        if (window._tkEngine) window._tkEngine.draw();
+        offCtx.fillStyle = window._tkEngine ? window._tkEngine.bg : '#ffffff';
+        offCtx.fillRect(0, 0, w, h);
+        offCtx.drawImage(srcCanvas, 0, 0, w, h);
+        const frame = new VideoFrame(offCanvas, { timestamp: frameIndex * 40000, duration: 40000 });
+        mp4VideoEnc.encode(frame, { keyFrame: frameIndex % 25 === 0 });
+        frame.close();
+        frameIndex++;
+      };
+      captureFrame();
+      mp4FrameTimer = setInterval(captureFrame, 40);
+    } catch (err) {
+      log('Ошибка старта видео: ' + err.message, 'err');
+      btn.textContent = '🎬 Видео';
+      btn.style.background = '#d97706';
+      mp4RecActive = false;
     }
-
-    btn.textContent = '⏳ Старт...';
-    const { ctx } = getAudioRouting();
-    unlockAppAudio();
-
-    mp4SoundEvents = [];
-    mp4StartTime = performance.now();
-    if (typeof window.runCode === 'function') await window.runCode();
-
-    const srcCanvas = document.getElementById('tkCanvas');
-    const scale = Math.min(1, 720 / Math.max(srcCanvas.width, srcCanvas.height));
-    const w = Math.max(2, Math.floor((srcCanvas.width * scale) / 2) * 2);
-    const h = Math.max(2, Math.floor((srcCanvas.height * scale) / 2) * 2);
-    const offCanvas = document.createElement('canvas');
-    offCanvas.width = w; offCanvas.height = h;
-    const offCtx = offCanvas.getContext('2d');
-
-    const vCodecs = ['avc1.640028', 'avc1.4d002a', 'avc1.42e01f', 'avc1.42001f'];
-    let vCfg = null;
-    for (const codec of vCodecs) {
-      const test = { codec, width: w, height: h, bitrate: 1_500_000, framerate: 25 };
-      const sup = await VideoEncoder.isConfigSupported(test).catch(() => ({ supported: false }));
-      if (sup.supported) { vCfg = test; break; }
-    }
-    if (!vCfg) { log('Кодек H.264 не поддерживается', 'err'); btn.textContent = '🎬 Видео'; return; }
-
-    const sampleRate = ctx ? ctx.sampleRate : 44100;
-    mp4Muxer = new Mp4Muxer.Muxer({
-      target: new Mp4Muxer.ArrayBufferTarget(),
-      video: { codec: 'avc', width: w, height: h },
-      audio: { codec: 'pcm-s16', numberOfChannels: 1, sampleRate },
-      fastStart: 'in-memory'
-    });
-
-    mp4SavedFrames = 0;
-    mp4SavedAudio = 0;
-
-    mp4VideoEnc = new VideoEncoder({
-      output: (chunk, meta) => { mp4SavedFrames++; mp4Muxer.addVideoChunk(chunk, meta); },
-      error: e => log('Ошибка видеокодека: ' + e.message, 'err')
-    });
-    mp4VideoEnc.configure(vCfg);
-
-    mp4RecActive = true;
-    let frameIndex = 0;
-    btn.textContent = '⏹ Стоп видео';
-    btn.style.background = '#da3633';
-
-    const captureFrame = () => {
-      if (!mp4RecActive || !mp4VideoEnc || mp4VideoEnc.state !== 'configured') return;
-      if (window._tkEngine) window._tkEngine.draw();
-      offCtx.fillStyle = window._tkEngine ? window._tkEngine.bg : '#ffffff';
-      offCtx.fillRect(0, 0, w, h);
-      offCtx.drawImage(srcCanvas, 0, 0, w, h);
-      const frame = new VideoFrame(offCanvas, { timestamp: frameIndex * 40000, duration: 40000 });
-      mp4VideoEnc.encode(frame, { keyFrame: frameIndex % 25 === 0 });
-      frame.close();
-      frameIndex++;
-    };
-    captureFrame();
-    mp4FrameTimer = setInterval(captureFrame, 40);
   } else {
     await finishMp4Export();
   }
@@ -2359,43 +2374,59 @@ async function finishMp4Export() {
   try {
     if (mp4VideoEnc && mp4VideoEnc.state === 'configured') await mp4VideoEnc.flush();
 
-    const mix = new Float32Array(totalSamples);
-    for (const ev of mp4SoundEvents) {
-      const url = audioAssets[ev.name];
-      if (!url) continue;
-      const buf = decodedWavCache[ev.name] || wavDataUrlToAudioBuffer(ctx, url);
-      const sData = buf.getChannelData(0);
-      const startIdx = Math.floor(ev.startSec * sampleRate);
-      for (let i = 0; i < sData.length && (startIdx + i) < totalSamples; i++) {
-        mix[startIdx + i] = Math.max(-1, Math.min(1, mix[startIdx + i] + sData[i]));
+    if (mp4HasAudioTrack) {
+      const mix = new Float32Array(totalSamples);
+      for (const ev of mp4SoundEvents) {
+        const url = audioAssets[ev.name];
+        if (!url) continue;
+        const buf = decodedWavCache[ev.name] || wavDataUrlToAudioBuffer(ctx, url);
+        const sData = buf.getChannelData(0);
+        const startIdx = Math.floor(ev.startSec * sampleRate);
+        for (let i = 0; i < sData.length && (startIdx + i) < totalSamples; i++) {
+          mix[startIdx + i] = Math.max(-1, Math.min(1, mix[startIdx + i] + sData[i]));
+        }
       }
-    }
-    for (const clip of timelineClips) {
-      const inData = clip.buffer.getChannelData(0);
-      const sIdx = Math.floor(clip.trimStart * inData.length);
-      const eIdx = Math.floor(clip.trimEnd * inData.length);
-      const destStart = Math.floor(clip.offset * sampleRate);
-      for (let i = sIdx, j = destStart; i < eIdx && j < totalSamples; i++, j++) {
-        mix[j] = Math.max(-1, Math.min(1, mix[j] + inData[i]));
+      for (const clip of timelineClips) {
+        const inData = clip.buffer.getChannelData(0);
+        const sIdx = Math.floor(clip.trimStart * inData.length);
+        const eIdx = Math.floor(clip.trimEnd * inData.length);
+        const destStart = Math.floor(clip.offset * sampleRate);
+        for (let i = sIdx, j = destStart; i < eIdx && j < totalSamples; i++, j++) {
+          mix[j] = Math.max(-1, Math.min(1, mix[j] + inData[i]));
+        }
       }
-    }
 
-    // Кодируем чистый 16-бит PCM прямо в MP4 без AudioEncoder (работает на 100% в iOS Safari)
-    const pcmBytes = new Uint8Array(totalSamples * 2);
-    const view = new DataView(pcmBytes.buffer);
-    for (let i = 0; i < totalSamples; i++) {
-      const s = Math.max(-1, Math.min(1, mix[i]));
-      view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      const asc = sampleRate === 48000 ? new Uint8Array([0x11, 0x88]) : new Uint8Array([0x12, 0x08]);
+      let sentMeta = false;
+      const aEnc = new AudioEncoder({
+        output: (chunk, meta) => {
+          mp4SavedAudio++;
+          if (!sentMeta) {
+            sentMeta = true;
+            const fixed = (meta && meta.decoderConfig && meta.decoderConfig.description) ? meta : { decoderConfig: { codec: 'mp4a.40.2', sampleRate, numberOfChannels: 1, description: asc } };
+            mp4Muxer.addAudioChunk(chunk, fixed);
+          } else mp4Muxer.addAudioChunk(chunk, meta);
+        },
+        error: e => log('Ошибка аудиокодека: ' + e.message, 'err')
+      });
+      aEnc.configure({ codec: 'mp4a.40.2', numberOfChannels: 1, sampleRate, bitrate: 128000 });
+      for (let off = 0; off < totalSamples; off += 1024) {
+        const slice = mix.subarray(off, Math.min(off + 1024, totalSamples));
+        const copy = new Float32Array(slice.length);
+        copy.set(slice);
+        const ad = new AudioData({ format: 'f32', sampleRate, numberOfFrames: copy.length, numberOfChannels: 1, timestamp: Math.round((off / sampleRate) * 1_000_000), data: copy });
+        aEnc.encode(ad);
+        ad.close();
+      }
+      await aEnc.flush();
     }
-    mp4Muxer.addAudioChunkRaw(pcmBytes, 'key', 0, Math.round(totalSec * 1_000_000));
-    mp4SavedAudio = totalSamples;
     mp4Muxer.finalize();
   } catch (e) { log('Ошибка сборки MP4: ' + e.message, 'err'); }
 
   const blob = new Blob([mp4Muxer.target.buffer], { type: 'video/mp4' });
   btn.textContent = '🎬 Видео';
   btn.style.background = '#d97706';
-  log(`MP4 со звуком готов: ${(blob.size / 1024).toFixed(1)} КБ (кадров: ${mp4SavedFrames})`, 'ok');
+  log(`MP4 готов: ${(blob.size / 1024).toFixed(1)} КБ (кадров: ${mp4SavedFrames}, звук: ${mp4SavedAudio})`, 'ok');
   if (mp4SavedFrames === 0) return;
 
   const fileName = 'animation.mp4';
@@ -2413,6 +2444,7 @@ async function finishMp4Export() {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+
 
 
 
